@@ -21,6 +21,7 @@ BIOS/UEFI (Secure Boot OK, signed shim)
 | RAM cap | `etc/systemd/system/tmp.mount.d/size.conf` | `/tmp` (downloads + browser profile) capped at 25% of RAM |
 | Permissions | `etc/polkit-1/rules.d/50-slate.rules` | The slate user may power off, reboot, manage Wi-Fi and mount USB drives. Nothing else |
 | Internal disks | hook → udev rule | The PC's own drives are never auto-mounted |
+| Firewall | `etc/nftables.conf` | Default-deny inbound: only replies to connections Slate opened, plus DHCP and essential ICMP. No answer to pings |
 | Defaults | `config/includes.binary/slate/config.json` | Ends up on the stick as `/slate/config.json` |
 
 ## Build it

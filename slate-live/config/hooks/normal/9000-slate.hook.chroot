@@ -20,6 +20,9 @@ passwd --lock slate
 chown root:root /opt/slate/electron/chrome-sandbox
 chmod 4755 /opt/slate/electron/chrome-sandbox
 
+# Load the default-deny firewall (etc/nftables.conf) at every boot.
+systemctl enable nftables.service
+
 # Never mount the PC's internal disks on their own: Slate doesn't touch them.
 mkdir -p /etc/udev/rules.d
 cat > /etc/udev/rules.d/90-slate-internal-disks.rules <<'EOF'

@@ -36,6 +36,9 @@ fonts-liberation2
 network-manager
 wpasupplicant
 
+# Firewall: default-deny inbound (etc/nftables.conf)
+nftables
+
 # Sound
 pipewire
 pipewire-pulse
