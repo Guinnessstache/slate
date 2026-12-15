@@ -10,9 +10,36 @@ choosing the default boot image, and an activity log.
 (step 3), remote assist (step 4), Wake-on-LAN, backup and self-update (step 5). The full design is on
 the project's plan board.
 
-## Install
+## Install from the ISO (recommended)
 
-On a fresh **Debian 13** machine or VM (2 CPUs, 2 GB RAM and 20 GB of disk are plenty):
+`slate-server.iso` is Debian 13's own network installer with an **Install Slate Server** entry added.
+It installs Debian with no questions except which disk to use, then sets Slate Server up on top. Any
+PC or VM with 2 CPUs, 2 GB RAM and 20 GB of disk is plenty. It needs a wired network with internet
+while it installs (packages come from Debian's mirror).
+
+1. **Build it** on Windows: double-click `Build-SlateServer.cmd` in the repo folder (it uses the same
+   WSL Debian as `Build-Slate.cmd`). The first build downloads Debian's installer (about 750 MB) and
+   checks its SHA-512; the result is `out\slate-server.iso` with `out\slate-server.SHA256SUMS`.
+   On Linux: `sudo bash slate-server/iso/build-iso.sh`.
+2. **Write it** to a USB stick with Rufus (ISO or DD mode both work), or attach it to a VM.
+3. **Boot it** and press Enter on **Install Slate Server**. If the PC has more than one disk, pick
+   one. Then it asks **once** before erasing: check the disk name and answer **Yes**.
+4. About 10–15 minutes later it reboots into Slate Server. The screen shows the web address and a
+   one-time password, which works for both the web UI (user `admin`) and this screen and SSH (user
+   `slateadmin`). Each asks you to choose your own password the first time.
+
+| What the installer sets | Value |
+|---|---|
+| Host name | `slate-server` |
+| Network | DHCP on the first connected port. Give it a reservation on your DHCP server so the address never changes |
+| Accounts | No root password; `slateadmin` has `sudo` |
+| Disk | The whole disk, one partition |
+| Software | Debian base, SSH server, Python 3, OpenSSL, Slate Server. No desktop |
+| Time zone | America/New_York (edit `slate-server/iso/preseed.cfg` before building to change it) |
+
+## Install on an existing Debian 13
+
+On a fresh **Debian 13** machine or VM:
 
 ```
 sudo apt install git
@@ -68,6 +95,12 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 
 ## How it's built
 
+| ISO piece | Where |
+|---|---|
+| Build script | `iso/build-iso.sh`: downloads Debian's netinst image, checks it, adds the boot entry and `/slate` folder with xorriso, keeping Debian's BIOS, UEFI and USB boot setup as it was |
+| Installer answers | `iso/preseed.cfg` (unattended install), `iso/pick-disk.sh` (pre-selects the disk when there's only one) |
+| First boot | `firstboot.sh` + `systemd/slate-server-firstboot.service`: makes the shared one-time password, before the login prompt and the web server start |
+
 | Piece | Where |
 |---|---|
 | Web server and API | `app/server.py`: Python standard library only, so the appliance needs nothing but Debian's `python3` and `openssl` |
@@ -98,4 +131,10 @@ image couldn't be deleted; a request without the `X-Slate` header was refused; f
 locked the address out; and after a restart before the first password change, the same one-time
 password was still on the console.
 
-Not tested yet: `install.sh` and the service on a real Debian 13 machine.
+The ISO build, against a mock Debian installer image with the same layout: the BIOS and UEFI boot
+records and the USB (hybrid MBR + GPT) layout came out identical; the new entry is first and default in
+both boot menus; the installer's checksum list matches the changed files; the answer file parses.
+`install.sh --installer` and first boot, run as the real service user: one one-time password for the
+web admin and the console account, both forced to change, and shown on the console.
+
+Not tested yet: a real Debian installer run on a PC or VM, and the service on real Debian 13.

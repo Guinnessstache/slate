@@ -122,21 +122,38 @@ def addresses():
     return out
 
 
-def write_issue(first_password=None):
-    """The text shown above the login prompt on the server's own screen."""
-    url = " or ".join(f"https://{a}/" for a in addresses()) or "https://<this server's IP>/"
+def has_console_admin():
+    try:
+        import pwd
+        pwd.getpwnam("slateadmin")
+        return True
+    except (ImportError, KeyError):
+        return False
+
+
+def issue_text(url, first_password):
+    console = has_console_admin()
     if first_password:
-        text = (f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n"
-                f"  First sign-in: user  admin   password  {first_password}\n"
-                f"  (you'll be asked to choose a new password right away)\n\n")
-    else:
-        text = f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n\n"
+        return (f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n"
+                f"  One-time password: {first_password}\n"
+                f"    Web UI:              user  admin\n"
+                + ("    This screen and SSH: user  slateadmin\n" if console else "")
+                + ("  Each account uses it once, then asks for its own new password.\n"
+                   "  Changing one doesn't change the other.\n\n" if console else
+                   "  It works once, then asks for your own new password.\n\n"))
+    return f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n\n"
+
+
+def write_issue(first_password=None):
+    """The text above the login prompt on the server's own screen. The login prompt fills in
+    \\4 with the current IPv4 address itself, and redraws when the address changes."""
     try:
         ISSUE.parent.mkdir(parents=True, exist_ok=True)
-        ISSUE.write_text(text)
+        ISSUE.write_text(issue_text("https://\\4/", first_password))
     except OSError:
         pass
-    return text
+    url = " or ".join(f"https://{a}/" for a in addresses()) or "https://<this server's IP>/"
+    return issue_text(url, first_password)        # for the journal / terminal, with real addresses
 
 
 def first_run():
@@ -148,7 +165,10 @@ def first_run():
             pending = s["users"].get("admin", {}).get("must_change") and FIRST_PW.exists()
             print(write_issue(FIRST_PW.read_text().strip() if pending else None), flush=True)
             return
-        pw = "-".join(secrets.token_hex(2) for _ in range(4))          # e.g. 3fa1-09bc-77d2-e410
+        # From the ISO, first boot already chose it (shared with the console account); else make one
+        pw = FIRST_PW.read_text().strip() if FIRST_PW.exists() else ""
+        if not re.fullmatch(r"[0-9a-f]{4}(-[0-9a-f]{4}){3}", pw):
+            pw = "-".join(secrets.token_hex(2) for _ in range(4))      # e.g. 3fa1-09bc-77d2-e410
         s["users"]["admin"] = {**hash_pw(pw), "must_change": True}
         save_state(s)
         FIRST_PW.write_text(pw + "\n")

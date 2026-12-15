@@ -1,0 +1,12 @@
+[Unit]
+Description=Slate Server first boot (one-time password for console and web)
+ConditionPathExists=!/var/lib/slate-server/.firstboot-done
+Before=slate-server.service getty@tty1.service ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/slate-server/firstboot.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Turns a fresh Debian 13 (trixie) machine or VM into a Slate Server.
-#   sudo bash install.sh          install or update in place (settings and images are kept)
+#   sudo bash install.sh               install or update in place (settings and images are kept)
+#   bash install.sh --installer        used by the Slate Server ISO inside the Debian installer:
+#                                      sets up everything but starts nothing (first boot does that)
 # Run it from the slate-server folder of the Slate repo.
 set -euo pipefail
+INSTALLER=0
+[ "${1:-}" = "--installer" ] && INSTALLER=1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 APP=/opt/slate-server
@@ -16,9 +20,15 @@ if [ "${ID:-}" != debian ]; then
   echo "Warning: this is ${PRETTY_NAME:-not Debian}. Slate Server is built and tested on Debian 13."
 fi
 
-echo "==> Installing packages"
-apt-get update -qq
-apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 >/dev/null
+if [ "$INSTALLER" = 1 ]; then
+  # The Debian installer already put these on (pkgsel/include). apt can't run here: the package
+  # list still points at the install stick, which isn't reachable from inside the new system.
+  for c in python3 openssl ip; do command -v "$c" >/dev/null || echo "Warning: $c is missing"; done
+else
+  echo "==> Installing packages"
+  apt-get update -qq
+  apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 >/dev/null
+fi
 
 echo "==> Creating the slate-server user"
 id slate-server >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin slate-server
@@ -28,6 +38,7 @@ echo "==> Copying the app to $APP"
 rm -rf "$APP.new"
 mkdir -p "$APP.new"
 cp -r "$HERE/app" "$APP.new/"
+cp "$HERE/firstboot.sh" "$APP.new/"
 chown -R root:root "$APP.new"
 chmod -R a+rX,go-w "$APP.new"
 rm -rf "$APP.old"
@@ -42,16 +53,23 @@ chmod 644 "$ISSUE"
 
 echo "==> Service"
 install -m 644 "$HERE/systemd/slate-server.service" /etc/systemd/system/slate-server.service
+if [ "$INSTALLER" = 1 ]; then
+  # Inside the Debian installer: enable for first boot, don't start anything in the chroot
+  install -m 644 "$HERE/systemd/slate-server-firstboot.service" /etc/systemd/system/
+  systemctl enable slate-server-firstboot.service slate-server.service >/dev/null
+  echo "Slate Server will start on first boot."
+  exit 0
+fi
 systemctl daemon-reload
 systemctl enable slate-server.service >/dev/null
 systemctl restart slate-server.service
 
-# Give it a moment to create the certificate and first password
+# Give it a moment to create the certificate and first password, then show what it printed
 for _ in $(seq 1 30); do
   [ -s "$ISSUE" ] && break
   sleep 1
 done
-systemctl --no-pager --lines=0 status slate-server.service | head -3 || true
+sleep 1
 echo
-cat "$ISSUE"
+journalctl -u slate-server.service -n 12 --no-pager -o cat | sed -n '/^Slate Server/,$p' | head -8
 echo "The same message appears above the login prompt on this machine's screen."
