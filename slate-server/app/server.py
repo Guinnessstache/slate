@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""Slate Server: the management web UI for network-booting PCs into Slate.
+
+Python standard library only, so the appliance needs nothing beyond Debian's python3.
+Step 1 of the plan: HTTPS, sign-in with a forced password change, pulling Slate images
+from GitHub (checked against the release's SHA-256), uploading an ISO for offline use,
+choosing the default image, and an audit log. Network boot comes next.
+"""
+import hashlib
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+VERSION = "0.1.0"
+HERE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
+PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
+ISSUE = Path(os.environ.get("SLATE_SERVER_ISSUE", "/etc/issue.d/slate-server.issue"))
+STATE = DATA / "state.json"
+IMAGES = DATA / "images"
+AUDIT = DATA / "audit.jsonl"
+CERT, KEY = DATA / "tls" / "cert.pem", DATA / "tls" / "key.pem"
+FIRST_PW = DATA / "first-password"         # the one-time password, until it's changed (0600)
+
+DEFAULT_SETTINGS = {
+    "repo": "Guinnessstache/slate",       # where Slate releases come from
+    "channel": "stable",                  # stable | monthly | all
+    "keep": 3,                            # images kept on disk (the default one is never removed)
+    "api": "https://api.github.com",      # overridable for testing or a mirror
+    "default_image": None,
+}
+MIN_PASSWORD = 12
+SESSION_HOURS = 8
+
+lock = threading.RLock()                  # guards STATE writes and the jobs table
+jobs = {}                                 # tag -> {"state", "done", "total", "error"}
+sessions = {}                             # token -> {"user", "expires"}
+failures = {}                             # client ip -> [timestamps of failed sign-ins]
+
+
+# ---------------------------------------------------------------- state + audit
+def load_state():
+    try:
+        s = json.loads(STATE.read_text())
+    except (FileNotFoundError, ValueError):
+        s = {}
+    s.setdefault("users", {})
+    s["settings"] = {**DEFAULT_SETTINGS, **s.get("settings", {})}
+    return s
+
+
+def save_state(s):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=2))
+    os.chmod(tmp, 0o600)
+    tmp.replace(STATE)
+
+
+def audit(user, ip, action):
+    with lock, AUDIT.open("a") as f:
+        f.write(json.dumps({"t": int(time.time()), "user": user, "ip": ip, "action": action}) + "\n")
+
+
+def read_audit(n=200):
+    try:
+        lines = AUDIT.read_text().splitlines()[-n:]
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+# ---------------------------------------------------------------- passwords
+def hash_pw(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2 ** 15, r=8, p=1, maxmem=2 ** 26).hex()
+    return {"salt": salt, "hash": h}
+
+
+def check_pw(user, pw):
+    return hmac.compare_digest(hash_pw(pw, user["salt"])["hash"], user["hash"])
+
+
+def addresses():
+    """IPv4 addresses people can reach the UI on (for the console message and dashboard)."""
+    out = []
+    try:
+        r = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=5)
+        for iface in json.loads(r.stdout or "[]"):
+            for a in iface.get("addr_info", []):
+                if not a.get("local", "").startswith("127."):
+                    out.append(a["local"])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if not out:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("192.0.2.1", 9))      # no packet is sent; picks the outgoing interface
+                out.append(s.getsockname()[0])
+        except OSError:
+            pass
+    return out
+
+
+def write_issue(first_password=None):
+    """The text shown above the login prompt on the server's own screen."""
+    url = " or ".join(f"https://{a}/" for a in addresses()) or "https://<this server's IP>/"
+    if first_password:
+        text = (f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n"
+                f"  First sign-in: user  admin   password  {first_password}\n"
+                f"  (you'll be asked to choose a new password right away)\n\n")
+    else:
+        text = f"\nSlate Server {VERSION}\n  Manage it from a browser: {url}\n\n"
+    try:
+        ISSUE.parent.mkdir(parents=True, exist_ok=True)
+        ISSUE.write_text(text)
+    except OSError:
+        pass
+    return text
+
+
+def first_run():
+    """No admin yet: make one with a random one-time password and show it on the console.
+    It stays on the console (also after a restart) until someone signs in and changes it."""
+    with lock:
+        s = load_state()
+        if s["users"]:
+            pending = s["users"].get("admin", {}).get("must_change") and FIRST_PW.exists()
+            print(write_issue(FIRST_PW.read_text().strip() if pending else None), flush=True)
+            return
+        pw = "-".join(secrets.token_hex(2) for _ in range(4))          # e.g. 3fa1-09bc-77d2-e410
+        s["users"]["admin"] = {**hash_pw(pw), "must_change": True}
+        save_state(s)
+        FIRST_PW.write_text(pw + "\n")
+        os.chmod(FIRST_PW, 0o600)
+    print(write_issue(pw), flush=True)
+    audit("system", "-", "Created the admin account with a one-time password (shown on the server console)")
+
+
+# ---------------------------------------------------------------- TLS
+def ensure_cert():
+    if CERT.exists() and KEY.exists():
+        return
+    CERT.parent.mkdir(parents=True, exist_ok=True)
+    host = socket.gethostname()
+    san = [f"DNS:{host}", "DNS:localhost", "IP:127.0.0.1"] + [f"IP:{a}" for a in addresses()]
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "3650", "-nodes",
+                    "-keyout", str(KEY), "-out", str(CERT), "-subj", f"/CN={host}",
+                    "-addext", "subjectAltName=" + ",".join(san)], check=True, capture_output=True)
+    os.chmod(KEY, 0o600)
+
+
+# ---------------------------------------------------------------- GitHub releases
+TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def gh_get(url, timeout=20):
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                               "User-Agent": f"slate-server/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def list_releases(settings):
+    """Releases that have slate.iso and SHA256SUMS. /releases/latest is not used on purpose:
+    it never returns pre-releases, which is what the monthly rebuilds are."""
+    data = gh_get(f"{settings['api']}/repos/{settings['repo']}/releases?per_page=30")
+    out = []
+    for r in data:
+        if r.get("draft"):
+            continue
+        monthly = bool(r.get("prerelease"))
+        if settings["channel"] == "stable" and monthly:
+            continue
+        if settings["channel"] == "monthly" and not monthly:
+            continue
+        assets = {a["name"]: a for a in r.get("assets", [])}
+        if "slate.iso" not in assets or "SHA256SUMS" not in assets or not TAG_RE.match(r.get("tag_name", "")):
+            continue
+        out.append({"tag": r["tag_name"], "name": r.get("name") or r["tag_name"],
+                    "date": r.get("published_at"), "monthly": monthly,
+                    "size": assets["slate.iso"]["size"],
+                    "iso_url": assets["slate.iso"]["browser_download_url"],
+                    "sums_url": assets["SHA256SUMS"]["browser_download_url"],
+                    "notes": (r.get("body") or "")[:600]})
+    return out
+
+
+def local_images():
+    out = []
+    if not IMAGES.exists():
+        return out
+    for d in sorted(IMAGES.iterdir()):
+        meta = d / "meta.json"
+        if d.is_dir() and meta.exists():
+            try:
+                out.append(json.loads(meta.read_text()))
+            except ValueError:
+                pass
+    return sorted(out, key=lambda m: m.get("added", 0), reverse=True)
+
+
+def prune(settings):
+    """Keep the newest `keep` images, never deleting the default one or one being added."""
+    imgs = local_images()
+    keep = max(1, int(settings.get("keep", 3)))
+    for m in imgs[keep:]:
+        if m["tag"] != settings.get("default_image") and m["tag"] not in jobs:
+            shutil.rmtree(IMAGES / m["tag"], ignore_errors=True)
+
+
+def finish_image(tag, tmp_iso, sha, size, source, verified, user, ip):
+    dest = IMAGES / tag
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    tmp_iso.replace(dest / "slate.iso")
+    meta = {"tag": tag, "sha256": sha, "size": size, "source": source, "verified": verified,
+            "added": int(time.time())}
+    (dest / "meta.json").write_text(json.dumps(meta, indent=2))
+    with lock:
+        s = load_state()
+        if not s["settings"]["default_image"]:
+            s["settings"]["default_image"] = tag
+            save_state(s)
+        prune(s["settings"])
+    audit(user, ip, f"Added image {tag} ({source}; SHA-256 {'verified' if verified else 'not verified'})")
+
+
+def download_release(rel, user, ip):
+    tag = rel["tag"]
+    tmp = IMAGES / f".{tag}.part"
+    try:
+        with lock:
+            jobs[tag] = {"state": "checksum", "done": 0, "total": rel["size"], "error": None}
+        req = urllib.request.Request(rel["sums_url"], headers={"User-Agent": f"slate-server/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            sums = r.read(65536).decode(errors="replace")
+        m = re.search(r"\b([0-9a-fA-F]{64})\s+\*?slate\.iso\b", sums)
+        if not m:
+            raise ValueError("SHA256SUMS has no line for slate.iso")
+        expected = m.group(1).lower()
+        jobs[tag]["state"] = "downloading"
+        h = hashlib.sha256()
+        IMAGES.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(rel["iso_url"], headers={"User-Agent": f"slate-server/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=60) as r, tmp.open("wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                jobs[tag]["done"] += len(chunk)
+                if jobs[tag].get("cancel"):
+                    raise InterruptedError("Cancelled")
+        got = h.hexdigest()
+        if got != expected:
+            raise ValueError(f"Checksum mismatch: the download doesn't match the release's SHA256SUMS. Nothing was kept.")
+        jobs[tag]["state"] = "saving"
+        finish_image(tag, tmp, got, jobs[tag]["done"], f"GitHub {rel.get('name', tag)}", True, user, ip)
+        with lock:
+            jobs.pop(tag, None)
+    except Exception as e:  # noqa: BLE001  (any failure ends the job with a readable message)
+        tmp.unlink(missing_ok=True)
+        msg = str(e) if not isinstance(e, urllib.error.URLError) else f"Download failed: {e.reason}"
+        with lock:
+            jobs[tag] = {**jobs.get(tag, {}), "state": "failed", "error": msg}
+        audit(user, ip, f"Image {tag} failed: {msg}")
+
+
+# ---------------------------------------------------------------- system info
+def system_info():
+    try:
+        du = shutil.disk_usage(DATA)
+        disk = {"free": du.free, "total": du.total}
+    except OSError:
+        disk = None
+    try:
+        up = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError):
+        up = None
+    return {"version": VERSION, "hostname": socket.gethostname(), "addresses": addresses(),
+            "disk": disk, "uptime": up}
+
+
+# ---------------------------------------------------------------- HTTP
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "SlateServer"
+    sys_version = ""
+    timeout = 120                                  # seconds of silence before a connection is dropped
+
+    # -------- helpers
+    def client_ip(self):
+        return self.client_address[0]
+
+    def send_json(self, obj, code=200, headers=None):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+        super().end_headers()
+
+    def body_json(self, limit=65536):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise ValueError("too large")
+        raw = self.rfile.read(n) if n else b"{}"
+        return json.loads(raw or b"{}")
+
+    def session(self):
+        c = self.headers.get("Cookie") or ""
+        m = re.search(r"(?:^|;\s*)ss=([A-Za-z0-9_-]{20,})", c)
+        if not m:
+            return None, None
+        tok = m.group(1)
+        with lock:
+            sess = sessions.get(tok)
+            if not sess or sess["expires"] < time.time():
+                sessions.pop(tok, None)
+                return None, None
+            sess["expires"] = time.time() + SESSION_HOURS * 3600
+        return tok, sess
+
+    def log_message(self, fmt, *args):            # quieter journal: only errors
+        if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
+            sys.stderr.write("%s %s\n" % (self.client_ip(), fmt % args))
+
+    # -------- routing
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path in ("/", "/index.html"):
+            return self.static("index.html", "text/html; charset=utf-8")
+        if path.startswith("/api/"):
+            return self.api("GET", path)
+        self.send_error(404)
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if not path.startswith("/api/"):
+            return self.send_error(404)
+        # CSRF: browsers can't add a custom header to a cross-site request without CORS, which we never allow
+        if self.headers.get("X-Slate") != "1":
+            return self.send_json({"error": "Missing request header"}, 403)
+        return self.api("POST", path)
+
+    def static(self, name, ctype):
+        body = (HERE / "static" / name).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def api(self, method, path):
+        ip = self.client_ip()
+        try:
+            if method == "POST" and path == "/api/login":
+                return self.login(ip)
+            tok, sess = self.session()
+            if not sess:
+                return self.send_json({"error": "Sign in first", "signedIn": False}, 401)
+            user = sess["user"]
+            s = load_state()
+            must_change = s["users"].get(user, {}).get("must_change", False)
+
+            if method == "GET" and path == "/api/me":
+                return self.send_json({"user": user, "mustChange": must_change, "version": VERSION})
+            if method == "POST" and path == "/api/logout":
+                with lock:
+                    sessions.pop(tok, None)
+                audit(user, ip, "Signed out")
+                return self.send_json({"ok": True}, headers={"Set-Cookie": "ss=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"})
+            if method == "POST" and path == "/api/password":
+                return self.change_password(user, ip)
+            if must_change:
+                return self.send_json({"error": "Choose a new password first", "mustChange": True}, 403)
+
+            if method == "GET" and path == "/api/status":
+                return self.send_json({**system_info(), "settings": s["settings"], "images": local_images(),
+                                       "jobs": dict(jobs)})
+            if method == "GET" and path == "/api/releases":
+                try:
+                    rels = list_releases(s["settings"])
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    return self.send_json({"error": f"Couldn't reach GitHub: {getattr(e, 'reason', e)}"}, 502)
+                have = {m["tag"] for m in local_images()}
+                for r in rels:
+                    r["have"] = r["tag"] in have
+                return self.send_json({"releases": rels})
+            if method == "POST" and path == "/api/images/download":
+                return self.start_download(s, user, ip)
+            if method == "POST" and path == "/api/images/cancel":
+                tag = str(self.body_json().get("tag", ""))
+                with lock:
+                    if tag in jobs and jobs[tag]["state"] in ("checksum", "downloading"):
+                        jobs[tag]["cancel"] = True
+                    elif tag in jobs:
+                        jobs.pop(tag)
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/images/upload":
+                return self.upload(user, ip)
+            if method == "POST" and path == "/api/images/default":
+                tag = str(self.body_json().get("tag", ""))
+                if not (IMAGES / tag / "meta.json").exists() or not TAG_RE.match(tag):
+                    return self.send_json({"error": "No such image"}, 404)
+                with lock:
+                    s = load_state()
+                    s["settings"]["default_image"] = tag
+                    save_state(s)
+                audit(user, ip, f"Set the default boot image to {tag}")
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/images/delete":
+                tag = str(self.body_json().get("tag", ""))
+                if not TAG_RE.match(tag) or not (IMAGES / tag).is_dir():
+                    return self.send_json({"error": "No such image"}, 404)
+                if tag == s["settings"]["default_image"]:
+                    return self.send_json({"error": "That's the default image. Choose another default first."}, 409)
+                shutil.rmtree(IMAGES / tag, ignore_errors=True)
+                audit(user, ip, f"Deleted image {tag}")
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/settings":
+                return self.save_settings(user, ip)
+            if method == "GET" and path == "/api/audit":
+                return self.send_json({"entries": read_audit()})
+            return self.send_json({"error": "Not found"}, 404)
+        except (ValueError, KeyError) as e:
+            return self.send_json({"error": f"Bad request: {e}"}, 400)
+
+    # -------- handlers
+    def login(self, ip):
+        now = time.time()
+        with lock:
+            recent = [t for t in failures.get(ip, []) if now - t < 300]
+            failures[ip] = recent
+        if len(recent) >= 5:
+            return self.send_json({"error": "Too many failed sign-ins. Wait 5 minutes and try again."}, 429)
+        b = self.body_json()
+        name, pw = str(b.get("user", "")), str(b.get("password", ""))
+        s = load_state()
+        u = s["users"].get(name)
+        if not u or not check_pw(u, pw):
+            with lock:
+                failures[ip].append(now)
+            audit(name or "?", ip, "Failed sign-in")
+            time.sleep(0.5)
+            return self.send_json({"error": "Wrong user name or password"}, 401)
+        tok = secrets.token_urlsafe(32)
+        with lock:
+            sessions[tok] = {"user": name, "expires": now + SESSION_HOURS * 3600}
+            failures.pop(ip, None)
+        audit(name, ip, "Signed in")
+        return self.send_json({"ok": True, "mustChange": u.get("must_change", False)},
+                              headers={"Set-Cookie": f"ss={tok}; Path=/; Secure; HttpOnly; SameSite=Strict"})
+
+    def change_password(self, user, ip):
+        b = self.body_json()
+        cur, new = str(b.get("current", "")), str(b.get("new", ""))
+        with lock:
+            s = load_state()
+            u = s["users"][user]
+            if not check_pw(u, cur):
+                return self.send_json({"error": "The current password is wrong"}, 403)
+            if len(new) < MIN_PASSWORD:
+                return self.send_json({"error": f"Use at least {MIN_PASSWORD} characters"}, 400)
+            if new == cur:
+                return self.send_json({"error": "Choose a password different from the current one"}, 400)
+            first = u.get("must_change", False)
+            s["users"][user] = {**hash_pw(new), "must_change": False}
+            save_state(s)
+            # every other session of this user ends
+            for t in [t for t, v in sessions.items() if v["user"] == user]:
+                sessions.pop(t, None)
+            tok = secrets.token_urlsafe(32)
+            sessions[tok] = {"user": user, "expires": time.time() + SESSION_HOURS * 3600}
+        if first:
+            FIRST_PW.unlink(missing_ok=True)
+            write_issue()                          # the one-time password leaves the console
+        audit(user, ip, "Changed the password" + (" (first sign-in)" if first else ""))
+        return self.send_json({"ok": True}, headers={"Set-Cookie": f"ss={tok}; Path=/; Secure; HttpOnly; SameSite=Strict"})
+
+    def start_download(self, s, user, ip):
+        tag = str(self.body_json().get("tag", ""))
+        with lock:
+            if tag in jobs and jobs[tag]["state"] not in ("failed",):
+                return self.send_json({"error": "Already downloading"}, 409)
+        try:
+            rel = next((r for r in list_releases({**s["settings"], "channel": "all"}) if r["tag"] == tag), None)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            return self.send_json({"error": f"Couldn't reach GitHub: {getattr(e, 'reason', e)}"}, 502)
+        if not rel:
+            return self.send_json({"error": "That release has no slate.iso with SHA256SUMS"}, 404)
+        free = shutil.disk_usage(DATA).free
+        if free < rel["size"] * 1.1:
+            return self.send_json({"error": f"Not enough disk space: needs {rel['size'] // 2**20} MB, {free // 2**20} MB free"}, 507)
+        audit(user, ip, f"Started downloading image {tag}")
+        threading.Thread(target=download_release, args=(rel, user, ip), daemon=True).start()
+        return self.send_json({"ok": True})
+
+    def upload(self, user, ip):
+        """Raw ISO in the request body, for servers with no internet. X-Tag names it; an optional
+        X-Sha256 (from the release's SHA256SUMS) is checked if given."""
+        tag = self.headers.get("X-Tag", "").strip()
+        want = (self.headers.get("X-Sha256") or "").strip().lower()
+        n = int(self.headers.get("Content-Length") or 0)
+        if not TAG_RE.match(tag):
+            return self.send_json({"error": "Name: letters, digits, dots, dashes and underscores only"}, 400)
+        if want and not re.fullmatch(r"[0-9a-f]{64}", want):
+            return self.send_json({"error": "The SHA-256 should be 64 hex characters"}, 400)
+        if n < 1 << 20:
+            return self.send_json({"error": "That doesn't look like a Slate ISO"}, 400)
+        if shutil.disk_usage(DATA).free < n * 1.1:
+            return self.send_json({"error": "Not enough disk space"}, 507)
+        IMAGES.mkdir(parents=True, exist_ok=True)
+        tmp = IMAGES / f".{tag}.upload"
+        h, left = hashlib.sha256(), n
+        with lock:
+            jobs[tag] = {"state": "uploading", "done": 0, "total": n, "error": None}
+        try:
+            with tmp.open("wb") as f:
+                while left:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        raise ValueError("The upload stopped early")
+                    f.write(chunk)
+                    h.update(chunk)
+                    left -= len(chunk)
+                    jobs[tag]["done"] = n - left
+            with tmp.open("rb") as f:                      # ISO 9660 volume descriptor: "CD001" at 32769
+                f.seek(32769)
+                if f.read(5) != b"CD001":
+                    raise ValueError("That file isn't an ISO image")
+            got = h.hexdigest()
+            if want and got != want:
+                raise ValueError("Checksum mismatch: the file doesn't match the SHA-256 you entered. Nothing was kept.")
+            finish_image(tag, tmp, got, n, "Uploaded", bool(want), user, ip)
+            with lock:
+                jobs.pop(tag, None)
+            return self.send_json({"ok": True, "sha256": got, "verified": bool(want)})
+        except ValueError as e:
+            tmp.unlink(missing_ok=True)
+            with lock:
+                jobs.pop(tag, None)
+            audit(user, ip, f"Upload of {tag} failed: {e}")
+            return self.send_json({"error": str(e)}, 400)
+
+    def save_settings(self, user, ip):
+        b = self.body_json()
+        with lock:
+            s = load_state()
+            st = s["settings"]
+            if "channel" in b:
+                if b["channel"] not in ("stable", "monthly", "all"):
+                    return self.send_json({"error": "Unknown channel"}, 400)
+                st["channel"] = b["channel"]
+            if "keep" in b:
+                st["keep"] = max(1, min(10, int(b["keep"])))
+            if "repo" in b:
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(b["repo"])):
+                    return self.send_json({"error": "Repository should look like owner/name"}, 400)
+                st["repo"] = b["repo"]
+            save_state(s)
+            prune(st)
+        audit(user, ip, "Changed settings: " + ", ".join(f"{k}={b[k]}" for k in ("channel", "keep", "repo") if k in b))
+        return self.send_json({"ok": True, "settings": st})
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        # TLS handshakes from port scanners and plain-HTTP visitors aren't worth a traceback
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def main():
+    DATA.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA, 0o700)
+    IMAGES.mkdir(exist_ok=True)
+    for p in IMAGES.glob(".*.part"):                  # half-finished downloads from before a restart
+        p.unlink(missing_ok=True)
+    for p in IMAGES.glob(".*.upload"):
+        p.unlink(missing_ok=True)
+    ensure_cert()
+    first_run()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(CERT, KEY)
+    httpd = Server(("0.0.0.0", PORT), Handler)
+    # Handshake in each request's own thread, so one slow client can't stall accept()
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+    print(f"Slate Server {VERSION} on https://0.0.0.0:{PORT}/ (data in {DATA})", flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

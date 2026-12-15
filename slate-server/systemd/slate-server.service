@@ -1,0 +1,38 @@
+[Unit]
+Description=Slate Server (management web UI for network-booting Slate)
+Documentation=https://github.com/Guinnessstache/slate/tree/main/slate-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=slate-server
+Group=slate-server
+ExecStart=/usr/bin/python3 /opt/slate-server/app/server.py
+Environment=SLATE_SERVER_DATA=/var/lib/slate-server
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3
+
+# Port 443 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Lock it down: it may only write its data folder and the console message
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/slate-server /etc/issue.d/slate-server.issue
+
+[Install]
+WantedBy=multi-user.target

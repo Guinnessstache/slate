@@ -17,6 +17,7 @@ untouched.
 |---|---|
 | [`slate-shell/`](slate-shell) | The Electron app. `renderer/index.html` is the whole desktop and also runs standalone in a browser as a demo |
 | [`slate-live/`](slate-live) | live-build config that turns Debian 13 + the shell into a bootable `slate.iso` |
+| [`slate-server/`](slate-server) | Slate Server: the network-boot management server (in progress, step 1 of 5 done: web UI, sign-in, image downloads) |
 | `Build-Slate.ps1` / `.cmd` | One-click Windows build through WSL, with optional Hyper-V test VM and Rufus |
 | `.github/workflows/build-iso.yml` | Builds the ISO on GitHub Actions and attaches it to releases |
 

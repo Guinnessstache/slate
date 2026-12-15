@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slate Server</title>
+<style>
+:root{--bg:#141517;--bg2:#1b1c1f;--bg3:#232428;--ink:#ececee;--mut:#9a9ca3;--line:#ffffff17;--acc:#ff4f00;--accs:#ff4f0022;--ok:#22c55e;--bad:#f43f5e;--warn:#eab308;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--acc)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--bg3);border-radius:9px;padding:8px 14px;font-weight:500}
+button:hover{border-color:#ffffff33}
+button.pri{background:var(--acc);border-color:transparent;color:#fff}
+button.danger{color:#ff9aa9}
+button:disabled{opacity:.5;cursor:default}
+input,select{background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:9px 12px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+label{display:grid;gap:6px;font-weight:500}
+label small{color:var(--mut);font-weight:400}
+code{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--bg3);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+.logo{display:flex;align-items:center;gap:10px;font-weight:600;font-size:18px}
+.logo svg{color:var(--acc)}
+.center{min-height:100vh;display:grid;place-items:center;padding:20px}
+.box{width:min(420px,100%);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:28px;display:grid;gap:16px}
+.box h1{font-size:22px;margin:0}
+.box p{margin:0;color:var(--mut)}
+.err{color:#ff9aa9;min-height:1.5em;margin:0}
+header{position:sticky;top:0;z-index:5;background:#141517ee;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .in{max-width:1100px;margin:0 auto;padding:0 20px;height:58px;display:flex;align-items:center;gap:18px}
+nav{display:flex;gap:4px;margin-right:auto;overflow-x:auto}
+nav button{border:0;background:none;color:var(--mut);padding:8px 12px}
+nav button.on{color:var(--ink);background:var(--bg3)}
+main{max-width:1100px;margin:0 auto;padding:24px 20px 60px;display:grid;gap:18px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:20px}
+.card h2{font-size:17px;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.stat small{display:block;color:var(--mut);font-size:13px}
+.stat b{font-size:18px;font-weight:600}
+.mut{color:var(--mut)}
+.bar{height:8px;border-radius:4px;background:var(--bg3);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--acc)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:13px}
+td.act{text-align:right;white-space:nowrap}
+td.act button{margin-left:6px;padding:6px 11px}
+.tbl{overflow-x:auto}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--bg3);color:var(--mut);margin-left:6px}
+.badge.def{background:var(--accs);color:var(--acc)}
+.badge.ok{background:#22c55e22;color:#4ade80}
+.badge.warn{background:#eab30822;color:#facc15}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.row>*{flex:1 1 200px}
+.row>button{flex:0 0 auto}
+.job{display:grid;gap:4px;padding:10px 0;border-bottom:1px solid var(--line)}
+.job:last-child{border:0}
+.job .top{display:flex;gap:10px;align-items:center}
+.job .top span{margin-right:auto}
+.log{font-size:14px}
+.log td:first-child{white-space:nowrap;color:var(--mut)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--bg3);border:1px solid var(--line);border-left:4px solid var(--acc);padding:12px 18px;border-radius:10px;box-shadow:0 10px 30px #0008;max-width:calc(100vw - 32px);z-index:20}
+.note{border-left:3px solid var(--acc);padding:8px 14px;background:var(--bg3);border-radius:0 8px 8px 0;margin:12px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute"><symbol id="logo" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="currentColor"/><path d="M15.6 8.4c-.9-.7-2.1-1.1-3.5-1.1-1.9 0-3.3.9-3.3 2.3 0 3.1 7 1.5 7 4.7 0 1.5-1.5 2.4-3.5 2.4-1.6 0-3-.4-4-1.3" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round"/></symbol></svg>
+
+<!-- sign in -->
+<div id="vLogin" class="center" hidden>
+  <form class="box" id="fLogin">
+    <div class="logo"><svg width="28" height="28"><use href="#logo"/></svg>Slate Server</div>
+    <h1>Sign in</h1>
+    <p>The first time, use <b>admin</b> and the one-time password shown on the server's own screen.</p>
+    <label>User name<input name="user" autocomplete="username" value="admin" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required autofocus></label>
+    <p class="err" id="eLogin" role="alert"></p>
+    <button class="pri">Sign in</button>
+  </form>
+</div>
+
+<!-- forced password change -->
+<div id="vChange" class="center" hidden>
+  <form class="box" id="fChange">
+    <div class="logo"><svg width="28" height="28"><use href="#logo"/></svg>Slate Server</div>
+    <h1>Choose your own password</h1>
+    <p>The one-time password stops working once you do. Use at least 12 characters; a few random words work well.</p>
+    <label>One-time password<input name="current" type="password" autocomplete="current-password" required></label>
+    <label>New password<input name="new" type="password" autocomplete="new-password" minlength="12" required></label>
+    <label>New password again<input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
+    <p class="err" id="eChange" role="alert"></p>
+    <button class="pri">Save and continue</button>
+  </form>
+</div>
+
+<!-- the app -->
+<div id="vApp" hidden>
+  <header><div class="in">
+    <div class="logo"><svg width="26" height="26"><use href="#logo"/></svg>Slate Server</div>
+    <nav id="tabs">
+      <button data-t="overview" class="on">Overview</button>
+      <button data-t="images">Images</button>
+      <button data-t="settings">Settings</button>
+      <button data-t="activity">Activity</button>
+    </nav>
+    <button id="bOut">Sign out</button>
+  </div></header>
+
+  <main id="pOverview">
+    <div class="card"><h2>This server</h2><div class="grid" id="oStats"></div></div>
+    <div class="card"><h2>Boot image</h2><div id="oImage"></div></div>
+    <div class="card"><h2>Network boot</h2>
+      <p class="mut" style="margin:0">Not set up yet. Network boot (proxy DHCP, iPXE and HTTP boot) is the next step of the build. Until then, this server keeps your Slate images ready and checked.</p></div>
+  </main>
+
+  <main id="pImages" hidden>
+    <div class="card"><h2>On this server</h2><div id="iJobs"></div><div class="tbl"><table id="iLocal"></table></div></div>
+    <div class="card">
+      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Available on GitHub <span class="badge" id="iChan"></span></h2><button id="bRefresh">Refresh</button></div>
+      <p class="mut" style="margin:0 0 6px">Each download is checked against the release's SHA256SUMS before it's kept.</p>
+      <div class="tbl"><table id="iRemote"><tr><td class="mut">Loading…</td></tr></table></div>
+    </div>
+    <div class="card"><h2>Upload an ISO</h2>
+      <p class="mut" style="margin:0 0 12px">For a server with no internet: copy <code>slate.iso</code> to the PC you're using, then upload it here. Paste the SHA-256 from the release's <code>SHA256SUMS</code> to have it checked.</p>
+      <form id="fUp" class="row">
+        <label>ISO file<input type="file" name="file" accept=".iso" required></label>
+        <label>Name<input name="tag" placeholder="v0.4.0" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
+        <label><span>SHA-256 <small>(optional)</small></span><input name="sha" placeholder="64 characters" pattern="[0-9a-fA-F]{64}"></label>
+        <button class="pri" id="bUp">Upload</button>
+      </form>
+      <div id="upProg" hidden><div class="bar"><i id="upBar" style="width:0"></i></div><small class="mut" id="upTxt"></small></div>
+    </div>
+  </main>
+
+  <main id="pSettings" hidden>
+    <form class="card" id="fSet"><h2>Images</h2>
+      <div class="row">
+        <label>Release channel<select name="channel">
+          <option value="stable">Stable releases</option>
+          <option value="monthly">Monthly rebuilds (latest security updates)</option>
+          <option value="all">Both</option></select></label>
+        <label>Images to keep<input name="keep" type="number" min="1" max="10"></label>
+        <label>GitHub repository<input name="repo" placeholder="owner/name"></label>
+        <button class="pri">Save</button>
+      </div>
+      <p class="mut" style="margin:10px 0 0">Older images beyond the number to keep are deleted automatically. The default boot image is never deleted.</p>
+    </form>
+    <form class="card" id="fPw"><h2>Change password</h2>
+      <div class="row">
+        <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password<input name="new" type="password" autocomplete="new-password" minlength="12" required></label>
+        <button class="pri">Change</button>
+      </div>
+      <p class="mut" style="margin:10px 0 0">Changing it signs out every other browser using this account.</p>
+    </form>
+  </main>
+
+  <main id="pActivity" hidden>
+    <div class="card"><h2>Activity</h2><p class="mut" style="margin:0 0 8px">Every sign-in and change, newest first. Kept on the server in <code>audit.jsonl</code>.</p>
+      <div class="tbl"><table class="log" id="aLog"></table></div></div>
+  </main>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mb=b=>b==null?'?':b>=2**30?(b/2**30).toFixed(2)+' GB':(b/2**20).toFixed(0)+' MB';
+const when=t=>t?new Date(typeof t==='number'?t*1000:t).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}):'';
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,4500)}
+
+async function api(path,body,extra){
+  const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Slate':'1'},body:JSON.stringify(body)};
+  const r=await fetch('/api/'+path,{...o,...extra,credentials:'same-origin'});
+  let j={};try{j=await r.json()}catch(e){}
+  if(r.status===401&&path!=='login'){show('vLogin');throw new Error(j.error||'Sign in first')}
+  if(j.mustChange&&r.status===403){show('vChange');throw new Error(j.error)}
+  if(!r.ok)throw new Error(j.error||('Error '+r.status));
+  return j;
+}
+function show(id){for(const v of ['vLogin','vChange','vApp'])$('#'+v).hidden=v!==id;if(id==='vLogin')$('#fLogin [name=password]').focus()}
+
+/* ---- sign in / password ---- */
+$('#fLogin').onsubmit=async e=>{e.preventDefault();const f=e.target;$('#eLogin').textContent='';
+  try{const r=await api('login',{user:f.user.value,password:f.password.value});f.password.value='';
+    if(r.mustChange){$('#fChange [name=current]').value='';show('vChange');$('#fChange [name=current]').focus()}else start()}
+  catch(err){$('#eLogin').textContent=err.message}};
+$('#fChange').onsubmit=async e=>{e.preventDefault();const f=e.target;$('#eChange').textContent='';
+  if(f.new.value!==f.again.value){$('#eChange').textContent="The two new passwords don't match";return}
+  try{await api('password',{current:f.current.value,new:f.new.value});f.reset();toast('Password saved. The one-time password no longer works.');start()}
+  catch(err){$('#eChange').textContent=err.message}};
+$('#bOut').onclick=async()=>{try{await api('logout',{})}catch(e){}show('vLogin')};
+$('#fPw').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{await api('password',{current:f.current.value,new:f.new.value});f.reset();toast('Password changed')}catch(err){toast(err.message)}};
+
+/* ---- tabs ---- */
+let tab='overview';
+$('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
+  for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
+  for(const p of ['overview','images','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings')fillSettings();refresh()};
+
+/* ---- status ---- */
+let ST=null,remote=null,timer=null;
+async function refresh(){
+  clearTimeout(timer);
+  try{ST=await api('status');draw()}catch(e){if($('#vApp').hidden)return}
+  const busy=ST&&Object.values(ST.jobs).some(j=>j.state!=='failed');
+  timer=setTimeout(refresh,busy?1500:10000);
+}
+function draw(){
+  const s=ST,d=s.disk,def=s.images.find(i=>i.tag===s.settings.default_image);
+  $('#oStats').innerHTML=[
+    ['Address',s.addresses.map(a=>`<code>https://${esc(a)}/</code>`).join('<br>')||'—'],
+    ['Host name',esc(s.hostname)],['Version',esc(s.version)],
+    ['Up for',s.uptime?Math.floor(s.uptime/86400)+' d '+Math.floor(s.uptime%86400/3600)+' h':'—'],
+    ['Disk',d?`${mb(d.free)} free of ${mb(d.total)}<div class="bar"><i style="width:${(1-d.free/d.total)*100}%"></i></div>`:'—'],
+  ].map(([k,v])=>`<div class="stat"><small>${k}</small><b>${v}</b></div>`).join('');
+  $('#oImage').innerHTML=def?`<p style="margin:0">PCs will boot <b>${esc(def.tag)}</b> <span class="badge ${def.verified?'ok':'warn'}">${def.verified?'SHA-256 verified':'not verified'}</span></p><p class="mut" style="margin:6px 0 0">${mb(def.size)} · added ${when(def.added)} · ${esc(def.source)}</p>`
+    :`<p class="mut" style="margin:0">No image yet. Go to <a href="#" id="goImg">Images</a> to download one from GitHub or upload an ISO.</p>`;
+  const gi=$('#goImg');if(gi)gi.onclick=e=>{e.preventDefault();$('#tabs [data-t=images]').click()};
+  $('#iChan').textContent={stable:'Stable releases',monthly:'Monthly rebuilds',all:'All'}[s.settings.channel];
+  $('#iJobs').innerHTML=Object.entries(s.jobs).map(([tag,j])=>{
+    const pct=j.total?Math.min(100,j.done/j.total*100):0;
+    const label={checksum:'Getting the checksum…',downloading:`Downloading ${mb(j.done)} of ${mb(j.total)}`,saving:'Checking and saving…',uploading:`Receiving upload ${mb(j.done)} of ${mb(j.total)}`,failed:'Failed: '+esc(j.error)}[j.state]||j.state;
+    return `<div class="job"><div class="top"><span><b>${esc(tag)}</b> · <span class="${j.state==='failed'?'err':'mut'}">${label}</span></span>${j.state==='uploading'?'':`<button data-cancel="${esc(tag)}">${j.state==='failed'?'Dismiss':'Cancel'}</button>`}</div>${j.state==='failed'?'':`<div class="bar"><i style="width:${pct}%"></i></div>`}</div>`}).join('');
+  $('#iLocal').innerHTML=s.images.length?`<tr><th>Image</th><th>Size</th><th>Added</th><th>Check</th><th></th></tr>`+s.images.map(i=>`<tr>
+    <td><b>${esc(i.tag)}</b>${i.tag===s.settings.default_image?'<span class="badge def">Default</span>':''}<br><small class="mut">${esc(i.source)}</small></td>
+    <td>${mb(i.size)}</td><td>${when(i.added)}</td>
+    <td><span class="badge ${i.verified?'ok':'warn'}" title="SHA-256 ${esc(i.sha256)}">${i.verified?'Verified':'Not verified'}</span></td>
+    <td class="act">${i.tag===s.settings.default_image?'':`<button data-def="${esc(i.tag)}">Make default</button><button class="danger" data-del="${esc(i.tag)}">Delete</button>`}</td></tr>`).join('')
+    :'<tr><td class="mut">No images yet.</td></tr>';
+  if(remote)drawRemote();
+}
+async function loadRemote(){
+  $('#iRemote').innerHTML='<tr><td class="mut">Asking GitHub…</td></tr>';
+  try{remote=(await api('releases')).releases;drawRemote()}catch(e){remote=null;$('#iRemote').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
+}
+function drawRemote(){
+  const have=new Set((ST?.images||[]).map(i=>i.tag)),busy=new Set(Object.entries(ST?.jobs||{}).filter(([,j])=>j.state!=='failed').map(([t])=>t));
+  $('#iRemote').innerHTML=remote.length?`<tr><th>Release</th><th>Published</th><th>Size</th><th></th></tr>`+remote.map(r=>`<tr>
+    <td><b>${esc(r.name)}</b>${r.monthly?'<span class="badge">Monthly</span>':''}</td><td>${when(r.date)}</td><td>${mb(r.size)}</td>
+    <td class="act">${have.has(r.tag)?'<span class="mut">On this server</span>':busy.has(r.tag)?'<span class="mut">In progress</span>':`<button class="pri" data-get="${esc(r.tag)}">Download</button>`}</td></tr>`).join('')
+    :'<tr><td class="mut">No releases with slate.iso on this channel.</td></tr>';
+}
+$('#bRefresh').onclick=loadRemote;
+document.addEventListener('click',async e=>{
+  const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];let v;
+  try{
+    if((v=g('get'))){if(ST?.jobs?.[v])await api('images/cancel',{tag:v});await api('images/download',{tag:v});toast(`Downloading ${v}`);refresh()}
+    else if((v=g('cancel'))){await api('images/cancel',{tag:v});refresh()}
+    else if((v=g('def'))){await api('images/default',{tag:v});toast(`PCs will now boot ${v}`);refresh()}
+    else if((v=g('del'))){if(!confirm(`Delete image ${v} from this server?`))return;await api('images/delete',{tag:v});toast(`Deleted ${v}`);refresh()}
+  }catch(err){toast(err.message)}
+});
+
+/* ---- upload (XMLHttpRequest for the progress bar) ---- */
+$('#fUp').onsubmit=e=>{e.preventDefault();const f=e.target,file=f.file.files[0];if(!file)return;
+  const x=new XMLHttpRequest();x.open('POST','/api/images/upload');
+  x.setRequestHeader('X-Slate','1');x.setRequestHeader('X-Tag',f.tag.value.trim());
+  if(f.sha.value.trim())x.setRequestHeader('X-Sha256',f.sha.value.trim().toLowerCase());
+  $('#upProg').hidden=false;$('#bUp').disabled=true;
+  x.upload.onprogress=p=>{if(p.lengthComputable){$('#upBar').style.width=(p.loaded/p.total*100)+'%';$('#upTxt').textContent=`${mb(p.loaded)} of ${mb(p.total)}`}};
+  x.onload=()=>{$('#bUp').disabled=false;let j={};try{j=JSON.parse(x.responseText)}catch(e){}
+    if(x.status===200){toast(j.verified?'Uploaded and checksum verified':'Uploaded. The checksum was not checked.');f.reset();$('#upProg').hidden=true}
+    else{toast(j.error||'Upload failed');$('#upTxt').textContent=j.error||'Upload failed'}refresh()};
+  x.onerror=()=>{$('#bUp').disabled=false;toast('Upload failed: the connection dropped')};
+  x.send(file);
+};
+
+/* ---- settings / activity ---- */
+function fillSettings(){if(!ST)return;const f=$('#fSet');f.channel.value=ST.settings.channel;f.keep.value=ST.settings.keep;f.repo.value=ST.settings.repo}
+$('#fSet').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{await api('settings',{channel:f.channel.value,keep:+f.keep.value,repo:f.repo.value.trim()});toast('Settings saved');remote=null;refresh()}catch(err){toast(err.message)}};
+async function loadAudit(){try{const r=await api('audit');
+  $('#aLog').innerHTML=r.entries.length?r.entries.map(a=>`<tr><td>${when(a.t)}</td><td>${esc(a.user)}</td><td class="mut">${esc(a.ip)}</td><td>${esc(a.action)}</td></tr>`).join(''):'<tr><td class="mut">Nothing yet.</td></tr>'}catch(e){toast(e.message)}}
+
+/* ---- start ---- */
+async function start(){show('vApp');await refresh();fillSettings()}
+(async()=>{try{const me=await api('me');if(me.mustChange)show('vChange');else start()}catch(e){/* api() showed the sign-in page */}})();
+</script>
+</body>
+</html>
