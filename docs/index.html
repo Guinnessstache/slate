@@ -164,7 +164,7 @@ nav.top .btn{min-height:38px;padding:0 14px;font-size:14px}
   <h2>Get started</h2>
   <p class="lead">You need a USB stick of 4 GB or more, and about ten minutes.</p>
   <div class="steps">
-    <div class="step"><div class="n">1</div><h3>Download the ISO</h3><p>Get <code>slate.iso</code> from the <a href="https://github.com/Guinnessstache/slate/releases">Releases page</a>, or build it yourself (below).</p></div>
+    <div class="step"><div class="n">1</div><h3>Download and verify</h3><p>Get <code>slate.iso</code> and <code>SHA256SUMS</code> from the <a href="https://github.com/Guinnessstache/slate/releases">Releases page</a>, then check it with <code>sha256sum -c SHA256SUMS</code>. Each release is also signed by GitHub: <code>gh attestation verify slate.iso --repo Guinnessstache/slate</code>.</p></div>
     <div class="step"><div class="n">2</div><h3>Write it with Rufus</h3><p>Open <a href="https://rufus.ie">Rufus</a>, pick your stick and the ISO, click START, and choose <b>ISO Image mode</b>. That keeps <code>config.json</code> editable. The stick is erased.</p></div>
     <div class="step"><div class="n">3</div><h3>Boot from it</h3><p>Plug it in, power on, and open the boot menu (usually <b>F12</b>, <b>F11</b>, <b>F9</b> or <b>Esc</b>). Choose the USB stick. The desktop appears in under a minute.</p></div>
   </div>
@@ -209,9 +209,9 @@ npm start</pre></div>
   <h2>Where it's at</h2>
   <p class="lead">Slate is an early prototype (v0.3). Here's what works, what's partly done and what's next.</p>
   <div class="status">
-    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real browser tabs, popups and downloads</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li></ul></div>
+    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real browser tabs, popups and downloads</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Real Wi-Fi panel, tested on hardware</li><li>Monthly rebuilds, checksums and signed releases</li><li>"Image is N days old" warning</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li></ul></div>
     <div class="card wip"><h3>Simulated for now</h3><ul><li>Copy to USB (udisks2 is in the image)</li><li>Volume control</li></ul></div>
-    <div class="card todo"><h3>Still to test</h3><ul><li>Real Wi-Fi panel (NetworkManager) on hardware</li><li>Gmail and Office 365 sign-in on real hardware</li><li>Power button and idle time under cage</li><li>A wide range of PCs and graphics cards</li></ul></div>
+    <div class="card todo"><h3>Still to test</h3><ul><li>Gmail and Office 365 sign-in on real hardware</li><li>Power button and idle time under cage</li><li>A wide range of PCs and graphics cards</li></ul></div>
   </div>
 </div></section>
 

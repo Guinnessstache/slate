@@ -3,6 +3,7 @@
   "accent": "#ff4f00",
   "windowStyle": "dark",
   "idleWipeMinutes": 0,
+  "maxImageAgeDays": 30,
   "overlayCapMB": 1024,
   "pinned": [
     "https://mail.google.com",

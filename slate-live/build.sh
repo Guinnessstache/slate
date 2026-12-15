@@ -43,6 +43,14 @@ rm -rf "$OPT"
 mkdir -p "$OPT/app"
 cp -r "$SHELL_SRC/main.js" "$SHELL_SRC/preload.js" "$SHELL_SRC/package.json" "$SHELL_SRC/renderer" "$OPT/app/"
 cp -a "$DIST" "$OPT/electron"
+
+# Build stamp: Slate shows it in Settings > About and warns when the image gets old.
+APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$SHELL_SRC/package.json" | head -1)
+VERSION=${SLATE_VERSION:-$APP_VERSION-local}
+COMMIT=${SLATE_COMMIT:-$(git -C "$SHELL_SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)}
+BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+printf '{"version":"%s","built":"%s","commit":"%s","electron":"%s"}\n' "$VERSION" "$BUILT" "${COMMIT:0:12}" "$EV" > "$OPT/app/build.json"
+echo "Build stamp: $(cat "$OPT/app/build.json")"
 chmod 755 "$HERE"/config/includes.chroot/usr/local/bin/* "$HERE"/config/hooks/normal/*.hook.chroot "$HERE/auto/config"
 
 # 4. Build

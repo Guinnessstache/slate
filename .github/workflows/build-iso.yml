@@ -1,14 +1,20 @@
 name: Build ISO
 
-# Builds slate.iso on GitHub's servers.
-# Run it by hand from the Actions tab, or push a tag like v0.3.0 to also attach the ISO to a release.
+# Builds slate.iso on GitHub's servers, with a SHA-256 checksum and a signed build-provenance attestation.
+#   - Push a tag like v0.3.0      -> a release with the ISO attached
+#   - 1st of every month          -> a fresh "monthly" pre-release (picks up Debian security fixes)
+#   - Actions tab > Run workflow  -> a build you can download from the run page
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+  schedule:
+    - cron: '23 7 1 * *'
 
 permissions:
-  contents: write
+  contents: write       # create releases
+  id-token: write       # sign the attestation
+  attestations: write   # store the attestation
 
 jobs:
   iso:
@@ -17,20 +23,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Name this build
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then v="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then v="monthly-$(date -u +%Y-%m)"
+          else v="dev-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Building $v"
+
       - name: Make room on the runner (the build needs ~8 GB)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
       - name: Build in a Debian 13 container
+        env:
+          SLATE_VERSION: ${{ steps.meta.outputs.version }}
+          SLATE_COMMIT: ${{ github.sha }}
         run: bash slate-live/docker-build.sh
+
+      - name: Checksum
+        working-directory: slate-live
+        run: |
+          sha256sum slate.iso > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Sign build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: slate-live/slate.iso
 
       - name: Upload the ISO as a build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: slate-iso
+          name: slate-${{ steps.meta.outputs.version }}
           path: |
             slate-live/slate.iso
+            slate-live/SHA256SUMS
             slate-live/build.log
           compression-level: 0
 
@@ -41,9 +71,24 @@ jobs:
           name: build-log
           path: slate-live/build.log
 
-      - name: Attach the ISO to the release
+      - name: Release (tag)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: slate-live/slate.iso
+          files: |
+            slate-live/slate.iso
+            slate-live/SHA256SUMS
           generate_release_notes: true
+
+      - name: Pre-release (monthly)
+        if: github.event_name == 'schedule'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Slate ${{ steps.meta.outputs.version }}
+          prerelease: true
+          body: Automatic monthly rebuild with the latest Debian security updates. Verify with SHA256SUMS or `gh attestation verify slate.iso --repo ${{ github.repository }}`.
+          files: |
+            slate-live/slate.iso
+            slate-live/SHA256SUMS

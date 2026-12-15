@@ -24,3 +24,6 @@ slate-live/config/includes.chroot/opt/
 *.iso
 *.img
 *.zip
+
+# Rufus leaves its launcher in the folder it was started from
+rufus.com

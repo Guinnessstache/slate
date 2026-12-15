@@ -1,0 +1,16 @@
+# Opens a pull request when Electron (the browser engine inside Slate) or a build action has an update.
+# Merge it, then push a new tag to ship a fresh ISO.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /slate-shell
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: electron
+    labels: [security, electron]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

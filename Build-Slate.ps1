@@ -161,6 +161,9 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $iso)) { Fail "No ISO at $iso. Run without -SkipBuild first." }
 $sizeMB = [math]::Round((Get-Item $iso).Length / 1MB)
 Info "ISO: $iso ($sizeMB MB)"
+$hash = (Get-FileHash $iso -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path (Join-Path $OutDir 'SHA256SUMS') -Value "$hash  slate.iso" -Encoding Ascii
+Info "SHA-256: $hash  (saved to out\SHA256SUMS)"
 
 # ---------------------------------------------------------------- Hyper-V test VM
 if ($TestVM) {

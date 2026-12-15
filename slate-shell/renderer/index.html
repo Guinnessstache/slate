@@ -73,12 +73,14 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #clock{flex-direction:column;align-items:flex-end!important;justify-content:center;gap:0!important;line-height:1.15;font-variant-numeric:tabular-nums}
 #clock b{font-weight:500;font-size:13.5px}#clock small{font-size:11.5px;color:#a8a9ad}
 #pwr{color:#ff8a8a!important}
+#tray .age{color:#ffb020;font-size:12.5px;font-weight:600}
 @media(max-width:620px){#tray .ram,#clock small,.tk .tt{display:none}}
 </style>
 <div id="bar">
   <button id="startBtn" aria-label="Start menu" aria-expanded="false"></button>
   <div id="tasks"></div>
   <div id="tray">
+    <button id="ageT" class="age" hidden></button>
     <button id="usbT" aria-label="USB drive" hidden></button>
     <button id="ramT" class="ram" aria-label="Memory in use"></button>
     <button id="wifiT" aria-label="Wi-Fi"></button>
@@ -277,7 +279,7 @@ const ic=(n,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="no
 const LOGO=s=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="currentColor"/><path d="M15.6 8.4c-.9-.7-2.1-1.1-3.5-1.1-1.9 0-3.3.9-3.3 2.3 0 3.1 7 1.5 7 4.7 0 1.5-1.5 2.4-3.5 2.4-1.6 0-3-.4-4-1.3" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round"/></svg>`;
 
 /* defaults that would live in config.json on the stick */
-const CONFIG={wallpaper:'slate',accent:'#ff4f00',windowStyle:'dark',idleWipeMinutes:0,overlayCapMB:1024,
+const CONFIG={wallpaper:'slate',accent:'#ff4f00',windowStyle:'dark',idleWipeMinutes:0,maxImageAgeDays:30,overlayCapMB:1024,
  pinned:['https://mail.google.com','https://outlook.office.com','https://www.office.com','https://drive.google.com','https://teams.microsoft.com','https://www.youtube.com']};
 const TOTAL=4096;
 /* inside the Electron shell, window.slate is the bridge to native tabs, downloads and power */
@@ -341,6 +343,20 @@ async function scanNet(after){
  NET.scanning=true;after?.();
  try{NET.list=await window.slate.net.scan();NET.scannedAt=Date.now()}finally{NET.scanning=false}
  after?.();
+}
+/* image freshness: the build stamp comes from slate-live/build.sh */
+const BUILD=NATIVE?window.slate.env.build:null;
+function imageAge(){
+ if(!BUILD||!BUILD.built)return null;
+ const ms=Date.now()-Date.parse(BUILD.built);
+ return ms<0?null:Math.floor(ms/864e5);           // a PC clock set before the build date: unknown
+}
+function checkImageAge(){
+ const age=imageAge(),max=CONFIG.maxImageAgeDays||30,t=$('#ageT');
+ const old=age!=null&&age>max;
+ t.hidden=!old;
+ if(old){t.textContent=`Image ${age} days old`;t.title='This Slate image is out of date. Ask IT for a current one: browser security fixes ship every few weeks.';
+  setTimeout(()=>toast(`This Slate image is ${age} days old. Ask IT for an updated one: it may be missing browser security fixes.`),3800)}
 }
 let tt;
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
@@ -561,7 +577,7 @@ function mkSettings(c,w,tab){
    <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
    <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
    <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
-  about:()=>`<h3>Slate 0.1 (prototype)</h3><dl class="ab"><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`
+  about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
  const draw=()=>{c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
  w.redraw=draw;
@@ -754,7 +770,7 @@ async function boot(){
  await sleep(260);o.hidden=true;o.className='';start();
  toast('Welcome to Slate. Everything you do here is erased when the session ends.');
 }
-function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet()}
+function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet();checkImageAge()}
 
 /* ---------- events ---------- */
 $('#startBtn').innerHTML=`${LOGO(22)}<span>Slate</span>`;
@@ -774,6 +790,7 @@ $('#pwr').onclick=()=>power('shutdown');
 $('#ramT').onclick=()=>openApp('system');
 $('#wifiT').onclick=()=>openApp('settings','net');
 $('#usbT').onclick=()=>openApp('files','USB');
+$('#ageT').onclick=()=>openApp('settings','about');
 $('#volT').onclick=()=>{HW.mute=!HW.mute;updateTray();toast(HW.mute?'Muted':'Sound on')};
 $('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
 document.addEventListener('pointerdown',e=>{if(S)S.last=Date.now();if(!$('#menu').hidden&&!e.target.closest('#menu,#startBtn'))closeMenu()});

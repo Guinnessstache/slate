@@ -40,6 +40,14 @@ npm start
 
 **Or let GitHub build it:** Actions → *Build ISO* → *Run workflow*, or push a `v*` tag to get the ISO attached to a release.
 
+**Verify the download** before trusting it. Each release has a `SHA256SUMS` file and a build-provenance attestation signed by GitHub Actions:
+```
+sha256sum -c SHA256SUMS                                        # Linux / WSL
+gh attestation verify slate.iso --repo Guinnessstache/slate    # proves GitHub built it from this repo
+```
+
+**Keeping it current:** GitHub rebuilds the ISO on the 1st of each month (a `monthly-YYYY-MM` pre-release), and Dependabot opens a pull request when Electron has an update. Slate shows an "Image N days old" warning after 30 days (`maxImageAgeDays` in `config.json`).
+
 **Write the USB stick:** use Rufus in *ISO Image mode*, so `slate/config.json` stays editable on the stick. 4 GB or larger, USB 3 recommended.
 
 ## How it works
@@ -58,7 +66,7 @@ USB → GRUB → live-boot (read-only squashfs + RAM overlay)
 ## Status
 
 Early prototype (v0.3). Boots on real hardware. Working: the desktop, native browser tabs, downloads, wipe on shutdown,
-live RAM stats, and a real Wi-Fi panel (NetworkManager). Still simulated: copy to USB and volume. See each folder's README for what has
+live RAM stats, a real Wi-Fi panel (NetworkManager, tested on hardware) and a default-deny firewall. Still simulated: copy to USB and volume. See each folder's README for what has
 been tested and what hasn't.
 
 ## License

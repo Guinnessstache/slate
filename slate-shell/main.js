@@ -234,7 +234,9 @@ ipcMain.handle('net:disconnect', async (e, device) => {
 });
 
 /* ---------- info for the desktop ---------- */
-ipcMain.on('env:get', (e) => { e.returnValue = { live: LIVE, kiosk: KIOSK, platform: process.platform, electron: process.versions.electron }; });
+let BUILD = null;                                        // written by slate-live/build.sh into the image
+try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8')); } catch (_) {}
+ipcMain.on('env:get', (e) => { e.returnValue = { live: LIVE, kiosk: KIOSK, platform: process.platform, electron: process.versions.electron, build: BUILD }; });
 ipcMain.on('config:get', (e) => { e.returnValue = CONFIG; });
 ipcMain.handle('idle', () => powerMonitor.getSystemIdleTime());   // 0 where unsupported (some Wayland setups)
 ipcMain.handle('metrics', () => {
