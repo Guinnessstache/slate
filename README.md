@@ -1,5 +1,7 @@
 # Slate
 
+**Website and live demo: https://guinnessstache.github.io/slate/**
+
 A stateless desktop that boots from a USB stick. Slate is a small Debian system whose entire
 desktop is an HTML "OS" (windows, taskbar, start menu, browser, files, text editor, calculator,
 settings), running fullscreen in Electron. Browser tabs are real Chromium, so Gmail, Office 365
