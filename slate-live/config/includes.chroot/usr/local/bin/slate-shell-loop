@@ -1,0 +1,6 @@
+#!/bin/sh
+# If the shell ever crashes, start it again. Nothing is lost that wasn't already stateless.
+while true; do
+  /opt/slate/electron/electron --ozone-platform=wayland /opt/slate/app
+  sleep 1
+done

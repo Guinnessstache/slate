@@ -1,0 +1,15 @@
+// The slate user has no root access ("noroot" boot option), only these actions.
+polkit.addRule(function (action, subject) {
+  if (subject.user !== "slate") return;
+  var allowed = [
+    "org.freedesktop.login1.power-off",
+    "org.freedesktop.login1.power-off-multiple-sessions",
+    "org.freedesktop.login1.reboot",
+    "org.freedesktop.login1.reboot-multiple-sessions",
+    "org.freedesktop.login1.suspend"
+  ];
+  if (allowed.indexOf(action.id) >= 0) return polkit.Result.YES;
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0) return polkit.Result.YES;
+  if (action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0) return polkit.Result.YES;
+  if (action.id === "org.freedesktop.udisks2.eject-media") return polkit.Result.YES;
+});

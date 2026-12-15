@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs inside the image during the build.
+set -e
+
+chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop
+
+# Electron's sandbox helper must be setuid root.
+chown root:root /opt/slate/electron/chrome-sandbox
+chmod 4755 /opt/slate/electron/chrome-sandbox
+
+# Never mount the PC's internal disks on their own: Slate doesn't touch them.
+mkdir -p /etc/udev/rules.d
+cat > /etc/udev/rules.d/90-slate-internal-disks.rules <<'EOF'
+SUBSYSTEM=="block", ENV{ID_BUS}!="usb", ENV{UDISKS_IGNORE}="1"
+EOF

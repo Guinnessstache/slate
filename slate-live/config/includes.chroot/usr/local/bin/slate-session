@@ -1,0 +1,12 @@
+#!/bin/sh
+# Started by the auto-login on tty1. Runs the Slate shell as the only app under cage.
+export SLATE_LIVE=1
+export XDG_SESSION_TYPE=wayland
+
+# Defaults admins edit on the USB stick
+if [ -f /run/live/medium/slate/config.json ]; then
+  export SLATE_CONFIG=/run/live/medium/slate/config.json
+fi
+
+# -d: no window decorations. No -s, so nobody can switch to another console.
+exec cage -d -- /usr/local/bin/slate-shell-loop

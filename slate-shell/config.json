@@ -1,0 +1,15 @@
+{
+  "wallpaper": "slate",
+  "accent": "#ff4f00",
+  "windowStyle": "dark",
+  "idleWipeMinutes": 0,
+  "overlayCapMB": 1024,
+  "pinned": [
+    "https://mail.google.com",
+    "https://outlook.office.com",
+    "https://www.office.com",
+    "https://drive.google.com",
+    "https://teams.microsoft.com",
+    "https://www.youtube.com"
+  ]
+}

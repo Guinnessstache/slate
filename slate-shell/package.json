@@ -1,0 +1,14 @@
+{
+  "name": "slate-shell",
+  "version": "0.3.0",
+  "description": "Slate: a stateless HTML desktop that runs as the whole session on a bootable USB stick",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "kiosk": "electron . --kiosk"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}

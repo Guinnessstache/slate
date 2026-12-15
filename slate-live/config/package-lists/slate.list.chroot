@@ -1,0 +1,45 @@
+# Live system plumbing
+live-boot
+live-config
+live-config-systemd
+systemd-sysv
+systemd-timesyncd
+dbus-user-session
+polkitd
+locales
+ca-certificates
+
+# Session: cage is a Wayland kiosk compositor that runs one app fullscreen
+cage
+xwayland
+libgl1-mesa-dri
+libegl1
+libgbm1
+
+# Libraries Electron needs
+libnss3
+libgtk-3-0t64
+libatk-bridge2.0-0t64
+libasound2t64
+libcups2t64
+libdrm2
+libxkbcommon0
+libxss1
+libxshmfence1
+
+# Fonts, so web pages render properly
+fonts-noto-core
+fonts-noto-color-emoji
+fonts-liberation2
+
+# Network and Wi-Fi
+network-manager
+wpasupplicant
+
+# Sound
+pipewire
+pipewire-pulse
+wireplumber
+
+# USB drives (for "Copy to USB")
+udisks2

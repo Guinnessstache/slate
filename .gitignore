@@ -1,0 +1,26 @@
+# Node
+node_modules/
+package-lock.json
+
+# Windows build output
+out/
+
+# live-build working files (created by lb config / lb build)
+slate-live/.cache/
+slate-live/.build/
+slate-live/cache/
+slate-live/chroot/
+slate-live/binary/
+slate-live/chroot.*
+slate-live/binary.*
+slate-live/live-image-*
+slate-live/build.log
+slate-live/config/binary
+slate-live/config/bootstrap
+slate-live/config/chroot
+slate-live/config/common
+slate-live/config/source
+slate-live/config/includes.chroot/opt/
+*.iso
+*.img
+*.zip

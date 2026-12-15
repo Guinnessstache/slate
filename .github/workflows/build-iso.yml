@@ -1,0 +1,49 @@
+name: Build ISO
+
+# Builds slate.iso on GitHub's servers.
+# Run it by hand from the Actions tab, or push a tag like v0.3.0 to also attach the ISO to a release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make room on the runner (the build needs ~8 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build in a Debian 13 container
+        run: bash slate-live/docker-build.sh
+
+      - name: Upload the ISO as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: slate-iso
+          path: |
+            slate-live/slate.iso
+            slate-live/build.log
+          compression-level: 0
+
+      - name: Upload the log if the build failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: slate-live/build.log
+
+      - name: Attach the ISO to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: slate-live/slate.iso
+          generate_release_notes: true

@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:">
+
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slate desktop</title>
+<meta name="claude:search" content="A working prototype of Slate, a stateless web desktop meant to boot from a USB stick. It has draggable windows, a taskbar and start menu, a tabbed browser, a file manager for a RAM disk, a text editor, a calculator, settings for wallpaper, accent color and Wi-Fi, and a system monitor. Shutting down shows a warning that everything will be erased, then plays a wipe and boot sequence. It resembles a lightweight Chromebook-style or kiosk operating system shell.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--acc:#ff4f00;--f:Geist,system-ui,-apple-system,"Segoe UI",sans-serif;--wbg:#1b1c1f;--wtb:#232428;--wink:#ececee;--wln:#ffffff17;--mut:#9a9ca3;--hov:#ffffff12;--fld:#2a2b30}
+body.wl{--wbg:#fff;--wtb:#e9eaec;--wink:#141517;--wln:#0000001c;--mut:#5f6168;--hov:#0000000d;--fld:#f2f3f5}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:#000;color:#ececee;font:15px/1.45 var(--f);-webkit-user-select:none;user-select:none}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#desk{position:fixed;inset:0 0 48px 0;overflow:hidden;background:#141517}
+#icons{position:absolute;top:10px;left:10px;bottom:10px;display:grid;grid-auto-flow:column;grid-template-rows:repeat(auto-fill,94px);gap:2px;align-content:start}
+.di{width:86px;height:92px;display:grid;justify-items:center;align-content:center;gap:6px;background:none;border:0;border-radius:10px;color:#fff;font-weight:500;font-size:13px;text-shadow:0 1px 3px #000c;cursor:default}
+.di:hover,.di:focus-visible,.di.sel{background:#ffffff24}
+.tile{width:48px;height:48px;border-radius:13px;display:grid;place-items:center;color:#fff;box-shadow:0 4px 14px #0005,inset 0 1px 0 #ffffff30}
+.mini{width:20px;height:20px;border-radius:6px;display:inline-grid;place-items:center;color:#fff;flex:none}
+#wins{position:absolute;inset:0;pointer-events:none}
+.win{position:absolute;pointer-events:auto;display:flex;flex-direction:column;background:var(--wbg);color:var(--wink);border-radius:11px;box-shadow:0 18px 48px #0008,0 0 0 1px var(--wln);overflow:hidden;-webkit-user-select:text;user-select:text}
+.win.on{box-shadow:0 24px 64px #000a,0 0 0 1px color-mix(in srgb,var(--acc) 55%,transparent)}
+.win.max{left:0!important;top:0!important;width:100%!important;height:100%!important;border-radius:0}
+.tb{height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px 0 10px;background:var(--wtb);-webkit-user-select:none;user-select:none;touch-action:none;flex:none;cursor:default}
+.ti{display:flex;align-items:center;gap:8px;overflow:hidden;white-space:nowrap}
+.ti b{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.wb{display:flex;flex:none}
+.wb button{width:40px;height:32px;border:0;background:none;border-radius:7px;font-size:17px;line-height:1}
+.wb button:hover{background:var(--hov)}
+.wb [data-a=x]:hover{background:#e11d48;color:#fff}
+.wc{flex:1;overflow:auto;position:relative}
+.rz{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 60%,var(--wln) 60%)}
+.win.max .rz{display:none}
+.wc button,.wc .btn{min-height:36px;padding:6px 14px;border-radius:8px;border:1px solid var(--wln);background:var(--fld);font-weight:500;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.wc button:hover,.wc .btn:hover{border-color:color-mix(in srgb,var(--acc) 60%,transparent)}
+.wc button:disabled{opacity:.4;cursor:default}
+.wc .pri{background:var(--acc);border-color:transparent;color:#fff}
+.wc .danger,.dlg .danger{background:#e11d48;border-color:transparent;color:#fff}
+.mut{color:var(--mut);font-size:13.5px;margin:8px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+</style>
+<div id="desk"><div id="icons"></div><div id="wins"></div></div>
+
+<style>
+#bar{position:fixed;left:0;right:0;bottom:0;height:48px;display:flex;align-items:center;gap:6px;padding:0 6px;background:#0d0e10eb;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid #ffffff12;z-index:5000}
+#bar button{border:0;background:none;border-radius:8px;height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;color:#e8e8ea}
+#bar button:hover{background:#ffffff14}
+#startBtn{color:var(--acc)!important;font-weight:600;font-size:15px}
+#startBtn span{color:#e8e8ea}
+#startBtn.on{background:#ffffff1c!important}
+#tasks{flex:1;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tk{flex:none;max-width:190px;position:relative;font-size:13.5px}
+.tk .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk::after{content:"";position:absolute;left:30%;right:30%;bottom:2px;height:3px;border-radius:2px;background:#ffffff40}
+.tk.on{background:#ffffff1c!important}.tk.on::after{background:var(--acc);left:18%;right:18%}
+.tk.mn{opacity:.65}
+#tray{display:flex;align-items:center;gap:2px;flex:none}
+#tray .ram{font-size:12.5px;font-variant-numeric:tabular-nums;color:#c5c6ca}
+#clock{flex-direction:column;align-items:flex-end!important;justify-content:center;gap:0!important;line-height:1.15;font-variant-numeric:tabular-nums}
+#clock b{font-weight:500;font-size:13.5px}#clock small{font-size:11.5px;color:#a8a9ad}
+#pwr{color:#ff8a8a!important}
+@media(max-width:620px){#tray .ram,#clock small,.tk .tt{display:none}}
+</style>
+<div id="bar">
+  <button id="startBtn" aria-label="Start menu" aria-expanded="false"></button>
+  <div id="tasks"></div>
+  <div id="tray">
+    <button id="usbT" aria-label="USB drive" hidden></button>
+    <button id="ramT" class="ram" aria-label="Memory in use"></button>
+    <button id="wifiT" aria-label="Wi-Fi"></button>
+    <button id="volT" aria-label="Volume"></button>
+    <button id="clock" aria-label="Clock"><b></b><small></small></button>
+    <button id="pwr" aria-label="Power"></button>
+  </div>
+</div>
+
+<style>
+#menu{position:fixed;left:8px;bottom:56px;width:min(440px,calc(100vw - 16px));max-height:calc(100% - 70px);overflow:auto;background:#17181bf5;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid #ffffff17;border-radius:16px;padding:16px;z-index:6000;box-shadow:0 24px 60px #000a;color:#ececee}
+#menu form input{width:100%;height:44px;border-radius:22px;border:1px solid #ffffff1f;background:#25262b;padding:0 18px;font-size:16px}
+#menu h4{margin:16px 2px 8px;font-size:12.5px;font-weight:500;color:#9a9ca3}
+.mg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.mg button{display:grid;justify-items:center;gap:6px;padding:10px 4px;border:0;border-radius:10px;background:none;font-size:13px}
+.mg button:hover{background:#ffffff12}
+.mg .fav{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;color:#fff;font-weight:600;font-size:17px}
+.mf{display:flex;gap:6px;margin-top:16px;padding-top:14px;border-top:1px solid #ffffff14}
+.mf button{flex:1;min-height:40px;border-radius:9px;border:1px solid #ffffff1c;background:#25262b;font-size:13.5px;font-weight:500}
+.mf .sd{background:#e11d48;border-color:transparent;color:#fff}
+</style>
+<div id="menu" hidden></div>
+
+<style>
+#modal{position:fixed;inset:0;z-index:8000;background:#000a;display:grid;place-items:center;padding:16px}
+.dlg{width:min(480px,100%);background:var(--wbg);color:var(--wink);border-radius:16px;padding:22px;box-shadow:0 30px 80px #000c,0 0 0 1px var(--wln);-webkit-user-select:text;user-select:text}
+.dlg h2{margin:0 0 10px;font-size:21px;line-height:1.2;font-weight:600}
+.dlg p{margin:8px 0}
+.dlg .warn{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,#e11d48 16%,transparent);color:inherit}
+.dlg .warn svg{flex:none;color:#e11d48;margin-top:2px}
+.risk{margin:12px 0;padding:0;list-style:none;display:grid;gap:6px}
+.risk li{padding:9px 12px;border-radius:9px;background:var(--fld);font-size:14px}
+.risk li.ok{opacity:.7}
+.df{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
+.df button{min-height:42px;padding:0 16px;border-radius:9px;border:1px solid var(--wln);background:var(--fld);font-weight:500}
+.dlg input[type=password],.dlg input[type=text]{width:100%;height:42px;border-radius:9px;border:1px solid var(--wln);background:var(--fld);padding:0 12px;font-size:16px}
+.pick{display:grid;gap:6px;margin-top:8px}
+.pick button{text-align:left;min-height:42px;padding:0 12px;border-radius:9px;border:1px solid var(--wln);background:var(--fld)}
+#toast{position:fixed;right:12px;bottom:60px;z-index:7000;max-width:min(380px,calc(100vw - 24px));padding:12px 16px;border-radius:12px;background:#222327;color:#f0f0f2;border-left:4px solid var(--acc);box-shadow:0 12px 30px #0008;font-size:14px}
+#idle{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:7500;width:max-content;max-width:calc(100vw - 24px);padding:12px 18px;border-radius:12px;background:var(--acc);color:#fff;font-size:14.5px;box-shadow:0 12px 30px #0008}
+#off{position:fixed;inset:0;z-index:9999;background:#000;color:#d8d9dc;display:grid;place-items:center;padding:24px}
+#off .bt{display:grid;justify-items:center;gap:22px;width:min(360px,100%)}
+#off .logo{display:flex;align-items:center;gap:12px;font-size:40px;font-weight:600;color:#f2f2f4;letter-spacing:-.02em}
+#off .logo svg{color:var(--acc)}
+#off .pb{width:100%;height:4px;border-radius:2px;background:#ffffff1a;overflow:hidden}
+#off .pb i{display:block;height:100%;width:0;background:var(--acc);transition:width .35s}
+#off p{margin:0;font-size:13.5px;color:#8e9096;min-height:20px;text-align:center}
+#off .wp h2{margin:0 0 14px;font-weight:600;font-size:24px;color:#fff}
+#off ol{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+#off ol li{padding-left:28px;position:relative;color:#6f7177;transition:color .2s}
+#off ol li::before{content:"";position:absolute;left:0;top:5px;width:12px;height:12px;border-radius:50%;border:2px solid #4a4c52}
+#off ol li.done{color:#e8e8ea}
+#off ol li.done::before{background:var(--acc);border-color:var(--acc)}
+#wake{background:none;border:0;color:#9a9ca3;font-size:17px;display:grid;gap:8px;text-align:center;padding:30px}
+#wake small{color:#5e6066;font-size:13.5px}
+</style>
+<div id="modal" hidden></div>
+<div id="toast" role="status" hidden></div>
+<div id="idle" role="alert" hidden></div>
+<div id="off"></div>
+
+<style>
+/* browser */
+.br{display:flex;flex-direction:column;height:100%}
+.tabs{display:flex;align-items:flex-end;gap:2px;padding:6px 6px 0;background:var(--wtb);overflow-x:auto;scrollbar-width:none;flex:none}
+.tab{display:flex;align-items:center;gap:4px;width:190px;flex:0 1 190px;height:34px;padding:0 4px 0 12px;border-radius:9px 9px 0 0;color:var(--mut);font-size:13.5px;cursor:default}
+.tab.on{background:var(--wbg);color:var(--wink)}
+.tab:not(.on):hover{background:var(--hov)}
+.tn{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wc .tab .tx,.wc .tp{min-height:0;height:24px;width:24px;padding:0;justify-content:center;border:0;background:none;border-radius:6px;font-size:15px}
+.wc .tp{height:30px;width:30px;margin:0 0 2px 2px;font-size:18px}
+.wc .tab .tx:hover,.wc .tp:hover{background:var(--hov)}
+.tool{display:flex;gap:4px;padding:6px 8px;align-items:center;border-bottom:1px solid var(--wln);flex:none}
+.wc .tool .ib{width:36px;padding:0;justify-content:center;border:0;background:none;font-size:20px}
+.wc .tool .ib:hover:not(:disabled){background:var(--hov)}
+.addr{flex:1;display:flex}
+.addr input{width:100%;height:36px;border-radius:18px;border:1px solid var(--wln);background:var(--fld);padding:0 16px;font-size:16px}
+.view{flex:1;overflow:auto;position:relative;background-position:top left;background-size:100% auto;background-repeat:no-repeat}
+.nt{min-height:100%;display:grid;place-items:center;padding:28px 16px;background:radial-gradient(90% 70% at 50% 0%,color-mix(in srgb,var(--acc) 14%,transparent),transparent 70%)}
+.ntc{width:min(560px,100%);display:grid;gap:18px;justify-items:center;text-align:center}
+.nclock{font-size:52px;line-height:1.05;font-weight:600;letter-spacing:-.02em;margin:0;font-variant-numeric:tabular-nums}
+.ns{width:100%}.ns input{width:100%;height:48px;border-radius:24px;border:1px solid var(--wln);background:var(--fld);padding:0 20px;font-size:16px}
+.sites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
+.wc .sites button{flex-direction:column;justify-content:center;gap:8px;min-height:92px;border-radius:12px}
+.sites .fav{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:600;font-size:17px}
+.wvh{display:flex;align-items:center;gap:12px;padding:16px 18px}
+.wvh .fav{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:#fff;font-weight:600;font-size:19px;flex:none}
+.wvh div{flex:1;display:grid}.wvh b{font-size:18px;font-weight:600}.wvh small{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
+.wvh .st{font-size:13px;color:var(--mut)}
+.lb{height:3px;background:var(--wln);overflow:hidden}
+.lb i{display:block;height:100%;width:100%;background:var(--acc);transform-origin:left;animation:ld .9s ease-out forwards}
+@keyframes ld{from{transform:scaleX(0)}to{transform:scaleX(1);opacity:.25}}
+.wvb{padding:18px;max-width:640px}
+.wvb p{margin:0 0 14px}
+.wvb dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0 0 16px;font-size:14px;padding:14px;border-radius:10px;background:var(--fld)}
+.wvb dt{color:var(--mut)}.wvb dd{margin:0}
+.wvb a{color:var(--acc);font-weight:500;align-self:center}
+.wvb code{font-size:13px;padding:1px 5px;border-radius:4px;background:var(--fld)}
+</style>
+
+<style>
+/* files */
+.fm{display:grid;grid-template-columns:170px minmax(0,1fr);height:100%}
+.fm nav{background:var(--wtb);padding:10px;display:grid;align-content:start;gap:4px}
+.wc .fm nav button{justify-content:space-between;border:0;background:none;width:100%}
+.wc .fm nav button.on{background:var(--wbg);color:var(--acc)}
+.fm nav span{color:var(--mut);font-size:12.5px}
+.fm section{padding:14px;overflow:auto}
+.cap{display:grid;gap:8px;padding:12px 14px;border-radius:10px;background:var(--fld);margin-bottom:12px}
+.cap div:first-child{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px}
+.cap b{font-weight:500}.cap small{color:var(--mut)}
+.cb{height:6px;border-radius:3px;background:var(--wln);overflow:hidden}.cb i{display:block;height:100%;background:var(--acc);min-width:2px}
+.fl{list-style:none;margin:0;padding:0;display:grid}
+.fl li{display:flex;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--wln);flex-wrap:wrap}
+.ext{width:42px;height:42px;border-radius:9px;display:grid;place-items:center;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--acc) 20%,transparent);color:var(--acc);flex:none;text-transform:uppercase}
+.nm{flex:1;display:grid;min-width:140px;overflow-wrap:anywhere}.nm small{color:var(--mut);font-size:12.5px}
+.fa{display:flex;gap:6px;flex-wrap:wrap}
+.empty{color:var(--mut);padding:30px 10px;text-align:center}
+@media(max-width:560px){.fm{grid-template-columns:1fr;grid-template-rows:auto 1fr}.fm nav{grid-auto-flow:column;overflow-x:auto}}
+/* editor */
+.ed{display:flex;flex-direction:column;height:100%}
+.et{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--wln);flex-wrap:wrap}
+.fn{flex:1;min-width:120px;height:36px;border-radius:8px;border:1px solid var(--wln);background:var(--fld);padding:0 10px;font-size:16px}
+.ed textarea{flex:1;border:0;resize:none;padding:16px 18px;background:var(--wbg);font:16px/1.6 var(--f);outline:none}
+.es{display:flex;justify-content:space-between;padding:6px 12px;font-size:12.5px;color:var(--mut);border-top:1px solid var(--wln)}
+.sv.d{color:var(--acc);font-weight:500}
+/* calc */
+.calc{display:flex;flex-direction:column;height:100%;padding:10px;gap:10px}
+.cd{display:grid;justify-items:end;padding:10px 8px 4px;min-height:96px;align-content:end}
+.cd small{color:var(--mut);font-size:14px;min-height:20px}
+.cd output{font-size:42px;font-weight:500;line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+.ck{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.wc .ck button{justify-content:center;font-size:20px;border-radius:12px;min-height:48px;padding:0}
+.wc .ck .op{background:color-mix(in srgb,var(--acc) 18%,var(--fld));color:var(--acc)}
+.wc .ck .eq{background:var(--acc);color:#fff}
+</style>
+
+<style>
+/* settings + system */
+.st{display:grid;grid-template-columns:170px minmax(0,1fr);height:100%}
+.st nav{background:var(--wtb);padding:10px;display:grid;align-content:start;gap:4px}
+.wc .st nav button{border:0;background:none;width:100%;justify-content:flex-start}
+.wc .st nav button.on{background:var(--wbg);color:var(--acc)}
+.sp{padding:6px 20px 20px;overflow:auto}
+.sp h3,.sys h3{font-size:15px;font-weight:600;margin:18px 0 8px}
+.walls{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+.wc .walls button{height:76px;border-radius:10px;align-items:flex-end;padding:6px 8px;color:#fff;text-shadow:0 1px 3px #000c;font-size:12.5px;border:2px solid transparent}
+.wc .walls button.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--wbg) inset}
+.accs{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wc .accs button{width:40px;height:40px;min-height:0;padding:0;border-radius:50%;border:3px solid transparent}
+.wc .accs button.on{border-color:var(--wink)}
+.accs input{width:44px;height:40px;border:0;background:none;padding:0}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:10px;background:var(--fld)}
+.wc .seg button{border:0;background:none;min-height:34px}
+.wc .seg button.on{background:var(--acc);color:#fff}
+.nets{list-style:none;margin:0;padding:0}
+.nets li{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--wln)}
+.sig{display:flex;align-items:flex-end;gap:2px;height:16px;width:22px;flex:none}
+.sig i{width:4px;border-radius:1px;background:var(--wln)}.sig i.y{background:var(--wink)}
+.nn{flex:1;display:grid}.nn small{color:var(--mut);font-size:12.5px}
+.cfg{margin:0 0 8px;padding:12px 14px;border-radius:10px;background:var(--fld);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow:auto;-webkit-user-select:text;user-select:text}
+.ab{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 18px;font-size:14px;margin:0}
+.ab dt{color:var(--mut)}.ab dd{margin:0}
+@media(max-width:560px){.st{grid-template-columns:1fr;grid-template-rows:auto 1fr}.st nav{grid-auto-flow:column;overflow-x:auto}}
+.sys{padding:18px 20px}
+.big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.big b{font-size:38px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.big span{color:var(--mut)}
+.rb{display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--fld);margin:12px 0 14px}
+.rb i{display:block;height:100%;transition:width .4s}
+.ml{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:14px}
+.ml li{display:flex;align-items:center;gap:10px}.ml li span:nth-child(2){flex:1}.ml b{font-weight:500;font-variant-numeric:tabular-nums}
+.dot{width:10px;height:10px;border-radius:3px;flex:none}
+</style>
+
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+const P={
+ browser:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.4 3 14.6 0 18M12 3c-3 3.4-3 14.6 0 18"/>',
+ files:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+ editor:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h4"/>',
+ calc:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h1M12 12h1M16 12h0M8 16h1M12 16h1M16 12v4"/>',
+ settings:'<path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+ system:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+ power:'<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+ wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8"/>',
+ nowifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0" opacity=".35"/><path d="M3 3l18 18"/>',
+ vol:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
+ mute:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>',
+ usb:'<path d="M12 3v13M9 6l3-3 3 3M7 11v2.5l5 3 5-3V11"/><circle cx="12" cy="19" r="2"/>'
+};
+const ic=(n,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const LOGO=s=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="currentColor"/><path d="M15.6 8.4c-.9-.7-2.1-1.1-3.5-1.1-1.9 0-3.3.9-3.3 2.3 0 3.1 7 1.5 7 4.7 0 1.5-1.5 2.4-3.5 2.4-1.6 0-3-.4-4-1.3" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+/* defaults that would live in config.json on the stick */
+const CONFIG={wallpaper:'slate',accent:'#ff4f00',windowStyle:'dark',idleWipeMinutes:0,overlayCapMB:1024,
+ pinned:['https://mail.google.com','https://outlook.office.com','https://www.office.com','https://drive.google.com','https://teams.microsoft.com','https://www.youtube.com']};
+const TOTAL=4096;
+/* inside the Electron shell, window.slate is the bridge to native tabs, downloads and power */
+const NATIVE=!!window.slate;
+if(NATIVE){const c={...window.slate.config};delete c._source;Object.assign(CONFIG,c)}
+let VID=1,MET=null;
+const VIEWS=new Map(),SHOWN=new Map();
+const NEWTAB='slate://newtab';
+const SITES=[
+ {n:'Gmail',u:'https://mail.google.com',c:'#d93025',mb:450,dl:[['Invoice-December.pdf',214],['Field-trip-form.docx',48],['IMG_2231.jpg',2860]]},
+ {n:'Outlook',u:'https://outlook.office.com',c:'#0f6cbd',mb:520,dl:[['Meeting-notes.docx',36],['Q1-schedule.pdf',380]]},
+ {n:'Office',u:'https://www.office.com',c:'#c43e1c',mb:700,dl:[['Budget-FY27.xlsx',96],['Slides-draft.pptx',1840]]},
+ {n:'Drive',u:'https://drive.google.com',c:'#188038',mb:380,dl:[['Shared-photos.zip',18400],['Lease.pdf',620]]},
+ {n:'Teams',u:'https://teams.microsoft.com',c:'#5b5fc7',mb:650,dl:[['Recording-transcript.txt',22]]},
+ {n:'YouTube',u:'https://www.youtube.com',c:'#e62117',mb:420,dl:[]}
+];
+const WALLS={
+ slate:{n:'Slate',bg:'radial-gradient(110% 80% at 85% 115%,#ff4f0066,transparent 60%),radial-gradient(80% 70% at 0% 0%,#2c3342,transparent 70%),#141517'},
+ dunes:{n:'Dunes',bg:'radial-gradient(circle at 72% 30%,#fff4d8 0 5%,transparent 5.5%),radial-gradient(140% 60% at 30% 100%,#7a2f3b 0 45%,transparent 45.5%),radial-gradient(120% 55% at 90% 100%,#b9524a 0 50%,transparent 50.5%),linear-gradient(180deg,#f6c28b,#ee8f5a)'},
+ blueprint:{n:'Blueprint',bg:'linear-gradient(#ffffff16 1px,transparent 1px) 0 0/32px 32px,linear-gradient(90deg,#ffffff16 1px,transparent 1px) 0 0/32px 32px,#1240e0'},
+ forest:{n:'Forest',bg:'radial-gradient(90% 60% at 50% 120%,#9bd17a55,transparent),linear-gradient(180deg,#0f2a22,#1d4a3a 60%,#0b1f19)'},
+ ocean:{n:'Ocean',bg:'radial-gradient(70% 50% at 20% 10%,#90e0ef88,transparent),linear-gradient(160deg,#00b4d8,#0077b6 50%,#03045e)'},
+ paper:{n:'Paper',bg:'radial-gradient(#00000022 1px,transparent 1.6px) 0 0/18px 18px,#e3e4e7'}
+};
+const ACC=['#ff4f00','#1240e0','#16a34a','#e11d48','#0891b2','#ca8a04'];
+const NETS=[{n:'Library-Guest',s:3,lock:false},{n:'Home-5G',s:4,lock:true},{n:'CoffeeShop',s:2,lock:false,portal:true},{n:'NETGEAR42',s:1,lock:true}];
+const IDLE=[[0,'Off'],[30,'30 sec (demo)'],[300,'5 min'],[900,'15 min'],[1800,'30 min']];
+
+/* hardware survives wipes; session state does not */
+const HW={usb:false,files:[],mute:false};
+let S=null;
+const fresh=()=>{S={wins:new Map(),z:10,nid:1,act:null,files:[],signed:new Set(),wall:CONFIG.wallpaper,img:null,acc:CONFIG.accent,style:CONFIG.windowStyle,idle:CONFIG.idleWipeMinutes*60,wifi:'Library-Guest',last:Date.now(),boot:Date.now(),busy:false}};
+
+const fmt=kb=>kb<1024?`${kb} KB`:`${(kb/1024).toFixed(1)} MB`;
+const totalKB=()=>S.files.reduce((a,f)=>a+f.kb,0);
+const host=u=>{try{return new URL(u).hostname}catch(e){return u}};
+const siteFor=u=>SITES.find(s=>host(s.u)===host(u));
+const parse=v=>/^https?:\/\//i.test(v)?v:(!/\s/.test(v)&&/\.[a-z]{2,}/i.test(v))?'https://'+v:'https://www.google.com/search?q='+encodeURIComponent(v);
+const safeHref=u=>/^https?:/i.test(u)?esc(u):'#';
+const up=()=>{const m=Math.floor((Date.now()-S.boot)/60000);return m<1?'under a minute':m+' min'};
+
+let tt;
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
+
+/* ---------- apps ---------- */
+const APPS={
+ browser:{t:'Browser',c:'#1240e0',w:940,h:600,make:mkBrowser},
+ files:{t:'Files',c:'#ca8a04',w:700,h:450,make:mkFiles},
+ editor:{t:'Text Editor',c:'#16a34a',w:640,h:460,make:mkEditor},
+ calc:{t:'Calculator',c:'#52525b',w:310,h:460,make:mkCalc},
+ settings:{t:'Settings',c:'#475569',w:740,h:520,make:mkSettings},
+ system:{t:'System',c:'#e11d48',w:600,h:500,make:mkSystem}
+};
+
+function addFile(name,kb,dir,text){
+ let n=name,i=2;const dot=name.lastIndexOf('.');
+ while(S.files.some(f=>f.dir===dir&&f.name===n))n=dot>0?`${name.slice(0,dot)} (${i++})${name.slice(dot)}`:`${name} (${i++})`;
+ const f={id:S.nid++,name:n,kb,dir,text:text??null,onUsb:false};S.files.push(f);return f;
+}
+function filesChanged(){for(const w of S.wins.values())w.refresh?.();updateTray()}
+function copyToUsb(f){HW.files=HW.files.filter(x=>x.name!==f.name);HW.files.push({...f,id:'u'+f.id+Date.now()});f.onUsb=true}
+function copyAll(){const l=S.files.filter(f=>!f.onUsb);l.forEach(copyToUsb);filesChanged();toast(`Copied ${l.length} file${l.length==1?'':'s'} to the USB drive`)}
+
+function mkBrowser(c,w,url){
+ w.tabs=[];w.at=0;
+ c.innerHTML=`<div class="br"><div class="tabs" role="tablist"></div><div class="tool"><button class="ib" data-b="back" aria-label="Back">‹</button><button class="ib" data-b="fwd" aria-label="Forward">›</button><button class="ib" data-b="re" aria-label="Reload">↻</button><form class="addr"><input aria-label="Address" spellcheck="false" autocomplete="off" placeholder="Search or type a web address"></form></div><div class="view"></div></div>`;
+ const tabsEl=$('.tabs',c),view=$('.view',c),inp=$('.addr input',c);
+ const T=()=>w.tabs[w.at];
+ const title=t=>t.u===NEWTAB?'New tab':(t.title||siteFor(t.u)?.n||host(t.u));
+ const go=u=>{const t=T();
+  if(NATIVE){t.u=u;if(u!==NEWTAB){if(!t.vid){t.vid='v'+VID++;VIEWS.set(t.vid,{w,t});window.slate.create(t.vid,u)}else window.slate.go(t.vid,u)}draw();return}
+  t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;t.u=u;draw()};
+ const blankTab=()=>({u:NEWTAB,h:[NEWTAB],i:0,vid:null,title:'',loading:false,back:false,fwd:false});
+ w.newTab=(u=NEWTAB)=>{w.tabs.push(blankTab());w.at=w.tabs.length-1;if(u===NEWTAB)draw();else if(NATIVE)go(u);else{T().u=u;T().h=[u];draw()}};
+ const drop=t=>{if(t.vid){window.slate.destroy(t.vid);VIEWS.delete(t.vid);SHOWN.delete(t.vid)}};
+ w.dropViews=()=>w.tabs.forEach(drop);
+ w.closeTab=i=>{drop(w.tabs[i]);w.tabs.splice(i,1);if(!w.tabs.length){close(w);return}if(i<w.at)w.at--;w.at=Math.min(w.at,w.tabs.length-1);draw()};
+ w.focusAddr=()=>{inp.focus();inp.select()};
+ w.tabOf=vid=>w.tabs.findIndex(t=>t.vid===vid);
+ function chrome(){
+  tabsEl.innerHTML=w.tabs.map((t,i)=>`<div class="tab${i===w.at?' on':''}" data-t="${i}" role="tab" aria-selected="${i===w.at}"><span class="tn">${t.loading?'◌ ':''}${esc(title(t))}</span><button class="tx" data-x="${i}" aria-label="Close tab">×</button></div>`).join('')+`<button class="tp" aria-label="New tab">+</button>`;
+  const t=T();if(document.activeElement!==inp)inp.value=t.u===NEWTAB?'':t.u;
+  w.setTitle(t.u===NEWTAB?'Browser':title(t)+' — Browser');
+  const nb=NATIVE&&t.vid;
+  $('[data-b=back]',c).disabled=nb?!t.back:t.i<=0;$('[data-b=fwd]',c).disabled=nb?!t.fwd:t.i>=t.h.length-1;
+  $('[data-b=re]',c).textContent=nb&&t.loading?'✕':'↻';
+ }
+ w.redrawChrome=chrome;
+ function draw(){
+  chrome();const t=T();
+  if(t.u===NEWTAB){
+   view.style.backgroundImage='';
+   view.innerHTML=`<div class="nt"><div class="ntc"><p class="nclock">${clockStr()}</p><form class="ns"><input aria-label="Search" placeholder="Search or type a web address" autocomplete="off"></form><div class="sites">${SITES.map(s=>`<button data-u="${esc(s.u)}"><span class="fav" style="background:${s.c}">${s.n[0]}</span>${s.n}</button>`).join('')}</div><p class="mut">This session lives only in RAM. Logins and history vanish at shutdown.</p></div></div>`;
+  }else if(NATIVE){
+   view.innerHTML='';   // the native Chromium view is placed over this area by syncViews()
+  }else{
+   const s=siteFor(t.u),nm=s?.n||host(t.u),mb=s?.mb||300,signed=S.signed.has(nm);
+   view.innerHTML=`<div class="wvh"><span class="fav" style="background:${s?.c||'#52525b'}">${esc(nm[0].toUpperCase())}</span><div><b>${esc(nm)}</b><small>${esc(t.u)}</small></div><span class="st">Loading…</span></div><div class="lb"><i></i></div>
+   <div class="wvb"><p>In the real Slate build, this tab is a native Chromium <code>WebContentsView</code> placed under this window frame, so ${esc(nm)} loads exactly as it would in Chrome. This preview can't show the page itself, because sites like Gmail and Office 365 refuse to load inside an iframe.</p>
+   <dl><dt>Session</dt><dd>In-memory partition, never written to disk</dd><dt>Popups</dt><dd>Sign-in popups open as new Slate windows</dd><dt>Est. RAM</dt><dd>~${mb} MB for this tab</dd><dt>Signed in</dt><dd>${signed?'Yes, until the session ends':'No'}</dd></dl>
+   <div class="row"><button data-s="sign"${signed?' disabled':''}>${signed?'Signed in':'Simulate sign-in'}</button><button data-s="dl">Simulate a download</button><a href="${safeHref(t.u)}" target="_blank" rel="noopener">Open the real site ↗</a></div></div>`;
+   setTimeout(()=>{const st=$('.st',view);if(st)st.textContent='Loaded'},900);
+  }
+  updateTray();for(const x of S.wins.values())if(x.app==='system')x.refresh();
+ }
+ tabsEl.onclick=e=>{
+  const x=e.target.closest('[data-x]');if(x){w.closeTab(+x.dataset.x);return}
+  if(e.target.closest('.tp')){w.newTab();inp.focus();return}
+  const t=e.target.closest('[data-t]');if(t){w.at=+t.dataset.t;draw()}
+ };
+ $('.tool',c).onclick=e=>{const b=e.target.closest('[data-b]')?.dataset.b,t=T();if(!b)return;
+  if(NATIVE&&t.vid){window.slate.cmd(t.vid,b==='re'?(t.loading?'stop':'reload'):b);return}
+  if(b==='back'&&t.i>0){t.i--;t.u=t.h[t.i]}if(b==='fwd'&&t.i<t.h.length-1){t.i++;t.u=t.h[t.i]}draw()};
+ $('.addr',c).onsubmit=e=>{e.preventDefault();const v=inp.value.trim();inp.blur();if(v)go(parse(v))};
+ view.onsubmit=e=>{e.preventDefault();const v=$('input',e.target).value.trim();if(v)go(parse(v))};
+ view.onclick=e=>{
+  const u=e.target.closest('[data-u]');if(u){go(u.dataset.u);return}
+  const s=e.target.closest('[data-s]')?.dataset.s;if(!s)return;
+  const site=siteFor(T().u),nm=site?.n||host(T().u);
+  if(s==='sign'){S.signed.add(nm);toast(`Signed in to ${nm}. The login lives in RAM only.`);draw()}
+  if(s==='dl'){const pool=site?.dl?.length?site.dl:[['download.pdf',512],['notes.txt',4]];const [n,kb]=pool[Math.floor(Math.random()*pool.length)];
+   const f=addFile(n,kb,'Downloads',n.endsWith('.txt')?'Transcript text from the meeting.\n':null);filesChanged();toast(`Downloaded ${f.name} (${fmt(kb)}) to Downloads, on the RAM disk`)}
+ };
+ w.newTab(url||NEWTAB);
+}
+
+/* Native views always draw above HTML. Every frame, place each visible tab's view over its
+   window's .view area; hide it (leaving a snapshot) whenever anything covers that area. */
+const hit=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+function syncViews(){
+ if(S){
+  const block=S.busy||!$('#menu').hidden||!$('#modal').hidden||!$('#off').hidden;
+  const live=new Set();
+  if(!block)for(const w of S.wins.values()){
+   if(w.app!=='browser'||w.min)continue;
+   const t=w.tabs[w.at];if(!t?.vid)continue;
+   const vEl=$('.view',w.el),r=vEl.getBoundingClientRect(),z=+w.el.style.zIndex;
+   if(r.width<2||r.height<2)continue;
+   const over=[...S.wins.values()].some(o=>o!==w&&!o.min&&+o.el.style.zIndex>z&&hit(r,o.el.getBoundingClientRect()))
+     ||['#toast','#idle'].some(s=>!$(s).hidden&&hit(r,$(s).getBoundingClientRect()));
+   if(over)continue;
+   live.add(t.vid);
+   const k=[r.x,r.y,r.width,r.height].map(Math.round).join();
+   if(SHOWN.get(t.vid)!==k){SHOWN.set(t.vid,k);vEl.style.backgroundImage='';window.slate.bounds(t.vid,{x:r.x,y:r.y,w:r.width,h:r.height})}
+  }
+  for(const vid of [...SHOWN.keys()])if(!live.has(vid))hideView(vid);
+ }
+ requestAnimationFrame(syncViews);
+}
+function hideView(vid){
+ SHOWN.delete(vid);
+ window.slate.hide(vid).then(url=>{
+  const x=VIEWS.get(vid);if(!url||!x||SHOWN.has(vid)||x.w.tabs[x.w.at]!==x.t)return;
+  const v=$('.view',x.w.el);if(v)v.style.backgroundImage=`url("${url}")`;
+ });
+}
+
+function mkFiles(c,w,dir){
+ w.dir=dir||'Downloads';
+ const row=f=>{const ext=(f.name.split('.').pop()||'').slice(0,4),usb=w.dir==='USB';
+  return `<li data-f="${f.id}"><span class="ext">${esc(ext)}</span><span class="nm">${esc(f.name)}<small>${fmt(f.kb)}${!usb&&f.onUsb?' · copied to USB':''}</small></span><span class="fa">${f.text!=null||(f.url&&/\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(f.name))?'<button data-a="open">Open</button>':''}${!usb&&HW.usb&&!f.onUsb?'<button data-a="usb">Copy to USB</button>':''}${usb?'':'<button data-a="del">Delete</button>'}</span></li>`};
+ w.refresh=()=>{
+  if(w.dir==='USB'&&!HW.usb)w.dir='Downloads';
+  const usb=w.dir==='USB',list=usb?HW.files:S.files.filter(f=>f.dir===w.dir),kb=totalKB(),cap=CONFIG.overlayCapMB*1024;
+  const emp={Downloads:'Nothing downloaded yet. Files you download in the browser land here, in RAM.',Documents:'Save something in Text Editor and it shows up here.',USB:'Copy files here to keep them after shutdown.'}[w.dir];
+  c.innerHTML=`<div class="fm"><nav>${['Downloads','Documents'].map(d=>`<button data-d="${d}" class="${w.dir===d?'on':''}">${d}<span>${S.files.filter(f=>f.dir===d).length}</span></button>`).join('')}${HW.usb?`<button data-d="USB" class="${usb?'on':''}">USB drive<span>${HW.files.length}</span></button>`:''}</nav>
+  <section><div class="cap"><div><b>${usb?'USB drive · keeps files after shutdown':'RAM disk · erased at shutdown'}</b><small>${usb?`${HW.files.length} file${HW.files.length==1?'':'s'}`:`${fmt(kb)} of ${CONFIG.overlayCapMB} MB`}</small></div>${usb?'':`<div class="cb"><i style="width:${Math.min(100,kb/cap*100)}%"></i></div>`}</div>
+  ${list.length?`<ul class="fl">${list.map(row).join('')}</ul>`:`<p class="empty">${emp}</p>`}
+  ${!usb&&!HW.usb&&S.files.length?'<p class="mut">Insert a USB drive (System app) to keep copies after shutdown.</p>':''}</section></div>`;
+ };
+ c.onclick=e=>{
+  const d=e.target.closest('[data-d]');if(d){w.dir=d.dataset.d;w.refresh();return}
+  const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
+  const id=e.target.closest('[data-f]').dataset.f,f=[...S.files,...HW.files].find(x=>String(x.id)===id);if(!f)return;
+  if(a==='open'){if(f.url)openUrl(f.url);else openText(f)}
+  if(a==='usb'){copyToUsb(f);filesChanged();toast(`Copied ${f.name} to the USB drive`)}
+  if(a==='del'){if(f.real)window.slate.deleteDownload(f.name);S.files=S.files.filter(x=>x!==f);filesChanged()}
+ };
+ w.refresh();
+}
+function openText(f){
+ if(String(f.id).startsWith('u')){const g=addFile(f.name,f.kb,'Documents',f.text);filesChanged();f=g;toast(`Copied ${g.name} from USB into Documents`)}
+ const ex=[...S.wins.values()].find(w=>w.app==='editor'&&w.fid===f.id);ex?focus(ex):open('editor',f.id);
+}
+
+function mkEditor(c,w,fid){
+ c.innerHTML=`<div class="ed"><div class="et"><button data-e="new">New</button><button data-e="open">Open…</button><input class="fn" aria-label="File name" value="Untitled.txt"><button data-e="save" class="pri">Save</button></div><textarea aria-label="Document text" placeholder="Start typing…"></textarea><div class="es"><span class="cnt"></span><span class="sv"></span></div></div>`;
+ const ta=$('textarea',c),fn=$('.fn',c),sv=$('.sv',c),cnt=$('.cnt',c);
+ const stat=()=>{const n=(ta.value.match(/\S+/g)||[]).length;cnt.textContent=`${n} word${n==1?'':'s'} · ${ta.value.length} characters`;sv.textContent=w.dirty?'Unsaved':w.fid?'Saved to RAM disk':'';sv.className='sv'+(w.dirty?' d':'');w.setTitle((w.dirty?'• ':'')+fn.value+' — Text Editor')};
+ const load=f=>{w.fid=f?f.id:null;ta.value=f?f.text:'';fn.value=f?f.name:'Untitled.txt';w.dirty=false;stat()};
+ const save=()=>{let name=fn.value.trim()||'Untitled.txt';if(!/\.\w+$/.test(name))name+='.txt';
+  const kb=Math.max(1,Math.ceil(new Blob([ta.value]).size/1024));let f=S.files.find(x=>x.id===w.fid);
+  if(f){f.name=name;f.text=ta.value;f.kb=kb;f.onUsb=false}else{f=addFile(name,kb,'Documents',ta.value);w.fid=f.id}
+  fn.value=f.name;w.dirty=false;stat();filesChanged();toast(`Saved ${f.name} to Documents, on the RAM disk`)};
+ const discard=then=>w.dirty?ask({title:'Discard unsaved changes?',body:`<p>${esc(fn.value)} isn't saved. Unsaved text can't be recovered.</p>`,btns:[{t:'Cancel'},{t:'Discard',cls:'danger',fn:()=>{w.dirty=false;then()}}]}):then();
+ w.guard=()=>{if(!w.dirty)return false;discard(()=>close(w));return true};
+ ta.oninput=fn.oninput=()=>{w.dirty=true;stat()};
+ ta.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();save()}};
+ $('.et',c).onclick=e=>{const a=e.target.closest('[data-e]')?.dataset.e;
+  if(a==='save')save();
+  if(a==='new')discard(()=>load(null));
+  if(a==='open'){const l=S.files.filter(f=>f.text!=null);
+   ask({title:'Open a document',body:l.length?`<div class="pick">${l.map(f=>`<button data-o="${f.id}">${esc(f.name)} · ${esc(f.dir)}</button>`).join('')}</div>`:'<p class="mut">No text files on the RAM disk yet.</p>',btns:[{t:'Cancel'}],
+    onShow:m=>$('.pick',m)?.addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;closeModal();discard(()=>load(S.files.find(f=>String(f.id)===b.dataset.o)))})})}
+ };
+ load(fid?S.files.find(f=>f.id===fid):null);
+}
+
+function mkCalc(c,w){
+ const K=['C','±','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','⌫','0','.','='];
+ c.innerHTML=`<div class="calc"><div class="cd"><small></small><output aria-live="polite">0</output></div><div class="ck">${K.map(k=>`<button data-k="${k}" class="${'÷×−+'.includes(k)?'op':k==='='?'eq':''}">${k}</button>`).join('')}</div></div>`;
+ let cur='0',acc=null,op=null,nw=true;
+ const out=$('output',c),ex=$('small',c);
+ const f=n=>Number.isFinite(n)?String(+n.toPrecision(12)):'Error';
+ const run=(a,b,o)=>o==='+'?a+b:o==='−'?a-b:o==='×'?a*b:b===0?NaN:a/b;
+ w.key=k=>{
+  if(cur==='Error'&&k!=='C'){cur='0';acc=null;op=null;nw=true}
+  if(/^\d$/.test(k)){cur=nw||cur==='0'?k:cur+k;nw=false}
+  else if(k==='.'){if(nw){cur='0.';nw=false}else if(!cur.includes('.'))cur+='.'}
+  else if(k==='C'){cur='0';acc=null;op=null;nw=true}
+  else if(k==='±')cur=f(-parseFloat(cur));
+  else if(k==='%')cur=f(parseFloat(cur)/100);
+  else if(k==='⌫'){if(!nw)cur=cur.length>1?cur.slice(0,-1):'0'}
+  else if('÷×−+'.includes(k)){if(op&&!nw)cur=f(run(acc,parseFloat(cur),op));acc=parseFloat(cur);op=cur==='Error'?null:k;nw=true}
+  else if(k==='='&&op){cur=f(run(acc,parseFloat(cur),op));op=null;acc=null;nw=true}
+  out.textContent=cur;ex.textContent=op?`${f(acc)} ${op}`:'';
+ };
+ c.onclick=e=>{const b=e.target.closest('[data-k]');if(b)w.key(b.dataset.k)};
+}
+
+function mkSettings(c,w,tab){
+ w.tab=tab||'look';
+ const bars=s=>[1,2,3,4].map(i=>`<i class="${i<=s?'y':''}" style="height:${i*25}%"></i>`).join('');
+ const panels={
+  look:()=>`<h3>Wallpaper</h3><div class="walls">${Object.entries(WALLS).map(([k,v])=>`<button data-w="${k}" class="${!S.img&&S.wall===k?'on':''}" style="background:${v.bg}">${v.n}</button>`).join('')}</div>
+   <div class="row"><label class="btn">Use your own image<input type="file" accept="image/*" hidden></label>${S.img?'<button data-w="none">Remove image</button>':''}</div>
+   <h3>Accent color</h3><div class="accs">${ACC.map(a=>`<button data-c="${a}" style="background:${a}" aria-label="Accent ${a}" class="${S.acc===a?'on':''}"></button>`).join('')}<input type="color" value="${S.acc}" aria-label="Custom accent color"></div>
+   <h3>Window style</h3><div class="seg"><button data-y="dark" class="${S.style==='dark'?'on':''}">Dark</button><button data-y="light" class="${S.style==='light'?'on':''}">Light</button></div>
+   <p class="mut">Changes last until the session ends. Every boot starts from the defaults in config.json on the USB stick.</p>`,
+  net:()=>`<h3>Wi-Fi</h3><ul class="nets">${NETS.map(n=>`<li><span class="sig">${bars(n.s)}</span><span class="nn">${esc(n.n)}<small>${n.lock?'Secured':'Open'}${S.wifi===n.n?' · Connected':''}</small></span>${S.wifi===n.n?'<button data-n="">Disconnect</button>':`<button data-n="${esc(n.n)}">Connect</button>`}</li>`).join('')}</ul>
+   <h3>Ethernet</h3><p class="mut">No cable detected.</p><p class="mut">In the real build this panel drives NetworkManager over D-Bus. Wi-Fi passwords are forgotten at shutdown, like everything else.</p>`,
+  session:()=>`<h3>Idle wipe</h3><p class="mut">Erases the session after a period of inactivity, for libraries and shared PCs. A countdown warning comes first.</p>
+   <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
+   <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
+   <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
+  about:()=>`<h3>Slate 0.1 (prototype)</h3><dl class="ab"><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`
+ };
+ const draw=()=>{c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
+ w.redraw=draw;
+ c.onclick=e=>{
+  const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];
+  let v;
+  if((v=g('tab'))){w.tab=v;draw();return}
+  if((v=g('w'))!=null){if(v==='none')S.img=null;else{S.wall=v;S.img=null}applyTheme();draw();return}
+  if((v=g('c'))){S.acc=v;applyTheme();draw();return}
+  if((v=g('y'))){S.style=v;applyTheme();draw();return}
+  if((v=g('i'))!=null){S.idle=+v;S.last=Date.now();draw();toast(+v?`Idle wipe set to ${IDLE.find(x=>x[0]==+v)[1]}`:'Idle wipe off');return}
+  if(e.target.closest('[data-cp]')){navigator.clipboard?.writeText(JSON.stringify(CONFIG,null,2)).then(()=>toast('config.json copied'),()=>toast('Copy was blocked here; select the text instead'));return}
+  if(e.target.closest('[data-p]')){power('end');return}
+  if((v=g('n'))!=null){
+   if(!v){S.wifi=null;updateTray();draw();return}
+   const n=NETS.find(x=>x.n===v);
+   const done=()=>{S.wifi=n.n;updateTray();draw();toast(`Connected to ${n.n}`);if(n.portal)setTimeout(()=>{toast('Sign-in page detected. Opening it in the browser.');openUrl('http://neverssl.com')},900)};
+   if(n.lock)ask({title:`Connect to ${n.n}`,body:'<p class="mut">Demo network: any password works.</p><input type="password" aria-label="Wi-Fi password" placeholder="Password">',btns:[{t:'Cancel'},{t:'Connect',cls:'danger',fn:done}],onShow:m=>$('input',m).focus()});
+   else done();
+  }
+ };
+ c.oninput=e=>{if(e.target.type==='color'){S.acc=e.target.value;applyTheme()}};
+ c.onchange=e=>{if(e.target.type==='color')draw();if(e.target.type==='file'&&e.target.files[0]){if(S.img)URL.revokeObjectURL(S.img);S.img=URL.createObjectURL(e.target.files[0]);applyTheme();draw()}};
+ draw();
+}
+
+function mem(){
+ let tabs=0,tmb=0,apps=0;
+ for(const w of S.wins.values()){if(w.app==='browser')for(const t of w.tabs){tabs++;tmb+=t.u===NEWTAB?40:(siteFor(t.u)?.mb||300)}else apps+=14}
+ return [{n:'Debian + kernel',mb:170,c:'#64748b'},{n:'cage compositor',mb:30,c:'#94a3b8'},{n:'Slate shell (Electron)',mb:280,c:'var(--acc)'},
+  {n:`Browser tabs (${tabs})`,mb:tmb,c:'#1240e0'},{n:'Built-in apps',mb:apps,c:'#16a34a'},{n:'RAM disk (your files)',mb:Math.round(totalKB()/1024),c:'#ca8a04'}];
+}
+function memNative(){
+ const m=MET,R=Math.round;
+ return [{n:'OS and other programs',mb:R(m.other),c:'#64748b'},{n:'Slate shell (Electron)',mb:R(m.shell),c:'var(--acc)'},
+  {n:`Browser tabs (${m.tabCount})`,mb:R(m.tabs),c:'#1240e0'},{n:'RAM disk (your files)',mb:R(totalKB()/1024),c:'#ca8a04'}];
+}
+function mkSystem(c,w){
+ w.refresh=()=>{const real=NATIVE&&MET,r=real?memNative():mem(),total=real?MET.total:TOTAL,used=r.reduce((a,b)=>a+b.mb,0);
+  c.innerHTML=`<div class="sys"><div class="big"><b>${(used/1024).toFixed(2)} GB</b><span>of ${(total/1024).toFixed(1)} GB RAM in use</span></div>
+  <div class="rb">${r.map(x=>`<i style="width:${x.mb/total*100}%;background:${x.c}" title="${esc(x.n)}"></i>`).join('')}</div>
+  <ul class="ml">${r.map(x=>`<li><span class="dot" style="background:${x.c}"></span><span>${esc(x.n)}</span><b>${x.mb} MB</b></li>`).join('')}</ul>
+  <p class="mut">${real?'Live numbers from this machine, updated every few seconds.':'Estimates for a 4 GB machine.'} Open Gmail or Office tabs to watch the browser line grow. The desktop shell stays the same size.</p>
+  <h3>Test the stateless flow</h3><div class="row"><button data-x="pwr">Press hardware power button</button><button data-x="usb">${HW.usb?'Eject':'Insert'} USB drive</button><button data-x="end" class="danger">End session</button></div>
+  <p class="mut">Uptime: ${up()} · USB drive ${HW.usb?`inserted, ${HW.files.length} file${HW.files.length==1?'':'s'}`:'not inserted'}</p></div>`};
+ c.onclick=e=>{const x=e.target.closest('[data-x]')?.dataset.x;
+  if(x==='pwr'){toast('Power button pressed. logind ignores it, so Slate asks first.');power('shutdown')}
+  if(x==='usb'){HW.usb=!HW.usb;filesChanged();toast(HW.usb?`USB drive inserted${HW.files.length?`, ${HW.files.length} file${HW.files.length==1?'':'s'} on it`:''}`:'USB drive ejected')}
+  if(x==='end')power('end')};
+ w.refresh();
+}
+
+/* ---------- window manager ---------- */
+function open(app,arg){
+ const a=APPS[app],id=S.nid++,el=document.createElement('div'),W=$('#wins');
+ const dw=W.clientWidth,dh=W.clientHeight,w0=Math.min(a.w,dw-16),h0=Math.min(a.h,dh-16),off=(S.wins.size%6)*28;
+ el.className='win';
+ Object.assign(el.style,{width:w0+'px',height:h0+'px',left:Math.max(8,Math.min(dw-w0-8,(dw-w0)/2-60+off))+'px',top:Math.max(8,Math.min(dh-h0-8,(dh-h0)/2-30+off))+'px'});
+ el.innerHTML=`<div class="tb"><span class="ti"><span class="mini" style="background:${a.c}">${ic(app,13)}</span><b>${a.t}</b></span><span class="wb"><button data-a="min" aria-label="Minimize">–</button><button data-a="max" aria-label="Maximize">□</button><button data-a="x" aria-label="Close">×</button></span></div><div class="wc"></div><div class="rz"></div>`;
+ W.append(el);
+ const w={id,app,el,title:a.t,min:false,max:false,setTitle(t){w.title=t;$('.ti b',el).textContent=t;renderTasks()}};
+ S.wins.set(id,w);
+ a.make($('.wc',el),w,arg);
+ if(dw<700)toggleMax(w,true);
+ wireWin(w);focus(w);closeMenu();updateTray();
+ return w;
+}
+function wireWin(w){
+ const el=w.el,tb=$('.tb',el),rz=$('.rz',el);
+ el.addEventListener('pointerdown',()=>{if(S.act!==w.id)focus(w)},true);
+ tb.addEventListener('dblclick',e=>{if(!e.target.closest('button'))toggleMax(w)});
+ const drag=(h,move)=>h.addEventListener('pointerdown',e=>{if(e.target.closest('button')||e.button>0)return;if(h===tb&&w.max)return;e.stopPropagation();
+  const st={x:e.clientX,y:e.clientY,l:el.offsetLeft,t:el.offsetTop,w:el.offsetWidth,h:el.offsetHeight};h.setPointerCapture(e.pointerId);
+  const mv=ev=>move(ev.clientX-st.x,ev.clientY-st.y,st),upf=()=>{h.removeEventListener('pointermove',mv);h.removeEventListener('pointerup',upf);h.removeEventListener('pointercancel',upf)};
+  h.addEventListener('pointermove',mv);h.addEventListener('pointerup',upf);h.addEventListener('pointercancel',upf)});
+ drag(tb,(dx,dy,s)=>{const W=$('#wins');el.style.left=Math.min(W.clientWidth-80,Math.max(80-s.w,s.l+dx))+'px';el.style.top=Math.min(W.clientHeight-40,Math.max(0,s.t+dy))+'px'});
+ drag(rz,(dx,dy,s)=>{el.style.width=Math.max(280,s.w+dx)+'px';el.style.height=Math.max(200,s.h+dy)+'px'});
+ $('.wb',el).onclick=e=>{const a=e.target.closest('button')?.dataset.a;if(a==='min')minimize(w);if(a==='max')toggleMax(w);if(a==='x')close(w)};
+}
+const topWin=()=>[...S.wins.values()].filter(x=>!x.min).sort((a,b)=>b.el.style.zIndex-a.el.style.zIndex)[0];
+function focus(w){w.min=false;w.el.hidden=false;w.el.style.zIndex=++S.z;S.act=w.id;$$('.win').forEach(e=>e.classList.toggle('on',e===w.el));renderTasks()}
+function minimize(w){w.min=true;w.el.hidden=true;S.act=null;const t=topWin();t?focus(t):renderTasks()}
+function toggleMax(w,f){w.max=f??!w.max;w.el.classList.toggle('max',w.max);$('[data-a=max]',w.el).textContent=w.max?'❐':'□'}
+function close(w){if(w.guard&&w.guard())return;w.dropViews?.();w.el.remove();S.wins.delete(w.id);if(S.act===w.id){S.act=null;const t=topWin();if(t)focus(t)}renderTasks();updateTray();for(const x of S.wins.values())if(x.app==='system')x.refresh()}
+function renderTasks(){$('#tasks').innerHTML=[...S.wins.values()].map(w=>`<button class="tk${S.act===w.id&&!w.min?' on':''}${w.min?' mn':''}" data-id="${w.id}" title="${esc(w.title)}"><span class="mini" style="background:${APPS[w.app].c}">${ic(w.app,13)}</span><span class="tt">${esc(w.title)}</span></button>`).join('')}
+function openUrl(u){const b=[...S.wins.values()].reverse().find(w=>w.app==='browser');if(b){b.newTab(u);focus(b)}else open('browser',u)}
+function openApp(app,arg){if(app==='settings'||app==='system'||app==='files'){const ex=[...S.wins.values()].find(w=>w.app===app);if(ex){if(app==='settings'&&arg){ex.tab=arg;ex.redraw()}if(app==='files'&&arg){ex.dir=arg;ex.refresh()}focus(ex);closeMenu();return}}open(app,arg)}
+
+/* ---------- shell chrome ---------- */
+function applyTheme(){$('#desk').style.background=S.img?`#000 center/cover no-repeat url("${S.img}")`:WALLS[S.wall].bg;document.documentElement.style.setProperty('--acc',S.acc);document.body.classList.toggle('wl',S.style==='light')}
+function renderIcons(){$('#icons').innerHTML=Object.entries(APPS).map(([k,a])=>`<button class="di" data-app="${k}"><span class="tile" style="background:${a.c}">${ic(k,26)}</span><span>${a.t}</span></button>`).join('')}
+function renderMenu(){
+ const sites=CONFIG.pinned.map(u=>siteFor(u)).filter(Boolean);
+ $('#menu').innerHTML=`<form id="mq"><input aria-label="Search the web or open a site" placeholder="Search the web or type a site" autocomplete="off"></form>
+ <h4>Apps</h4><div class="mg">${Object.entries(APPS).map(([k,a])=>`<button data-app="${k}"><span class="fav" style="background:${a.c}">${ic(k,20)}</span>${a.t}</button>`).join('')}</div>
+ <h4>Web apps</h4><div class="mg">${sites.map(s=>`<button data-u="${esc(s.u)}"><span class="fav" style="background:${s.c}">${s.n[0]}</span>${s.n}</button>`).join('')}</div>
+ <div class="mf"><button data-p="end">End session</button><button data-p="restart">Restart</button><button data-p="shutdown" class="sd">Shut down</button></div>`;
+}
+function openMenu(){$('#menu').hidden=false;$('#startBtn').classList.add('on');$('#startBtn').setAttribute('aria-expanded','true');$('#mq input').value='';$('#mq input').focus()}
+function closeMenu(){$('#menu').hidden=true;$('#startBtn').classList.remove('on');$('#startBtn').setAttribute('aria-expanded','false')}
+const clockStr=()=>new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+function updateTray(){
+ if(!S)return;
+ const real=NATIVE&&MET,used=real?MET.used:mem().reduce((a,b)=>a+b.mb,0),total=real?MET.total:TOTAL;
+ $('#ramT').textContent=`${(used/1024).toFixed(1)} / ${(total/1024).toFixed(1)} GB`;
+ $('#usbT').hidden=!HW.usb;$('#usbT').innerHTML=ic('usb');
+ $('#wifiT').innerHTML=ic(S.wifi?'wifi':'nowifi');$('#wifiT').title=S.wifi?`Connected to ${S.wifi}`:'Not connected';
+ $('#volT').innerHTML=ic(HW.mute?'mute':'vol');
+}
+function tick(){
+ const d=new Date();$('#clock b').textContent=clockStr();$('#clock small').textContent=d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});
+ $$('.nclock').forEach(e=>e.textContent=clockStr());
+ if(!S||S.busy||!$('#off').hidden){$('#idle').hidden=true;return}
+ if(d.getSeconds()%3===0){if(NATIVE)window.slate.metrics().then(m=>{MET=m;updateTray()});for(const w of S.wins.values())if(w.app==='system')w.refresh()}
+ if(NATIVE)window.slate.idle().then(sec=>{if(S)S.sysIdle=sec});
+ if(!S.idle){$('#idle').hidden=true;return}
+ // in the shell, typing inside a web page doesn't reach this document, so also use the OS idle time
+ const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,S.idle/2),left=Math.ceil(S.idle-el);
+ if(left<=0){$('#idle').hidden=true;closeModal();closeMenu();wipe('end');return}
+ const b=$('#idle');
+ if(el>=S.idle-warn){b.hidden=false;b.innerHTML=`<b>Still there?</b> This session will be erased in ${left} s. Move the mouse or press a key to keep it.`}else b.hidden=true;
+}
+
+/* ---------- dialogs and the stateless flow ---------- */
+function ask({title,body,btns,onShow}){
+ const m=$('#modal');
+ m.innerHTML=`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">${esc(title)}</h2><div>${body}</div><div class="df">${btns.map((b,i)=>`<button data-i="${i}" class="${b.cls||''}">${esc(b.t)}</button>`).join('')}</div></div>`;
+ m.hidden=false;
+ $('.df',m).onclick=e=>{const i=e.target.closest('button')?.dataset.i;if(i==null)return;const r=btns[i].fn?.(m);if(r!==false&&$('#modal').contains(e.target))closeModal()};
+ m.onclick=e=>{if(e.target===m)closeModal()};
+ if(onShow)onShow(m);else $('.df button:last-child',m).focus();
+}
+function closeModal(){$('#modal').hidden=true;$('#modal').innerHTML=''}
+
+function power(kind){
+ closeMenu();
+ const L={shutdown:['Shut down and erase everything?','Erase and shut down'],restart:['Restart and erase everything?','Erase and restart'],end:['End this session?','Erase and start fresh']}[kind];
+ const tabs=[...S.wins.values()].filter(w=>w.app==='browser').reduce((n,w)=>n+w.tabs.filter(t=>t.u!==NEWTAB).length,0);
+ const unsafe=S.files.filter(f=>!f.onUsb),saved=S.files.length-unsafe.length,dirty=[...S.wins.values()].filter(w=>w.dirty).length;
+ const pl=(n,s)=>`${n} ${s}${n==1?'':'s'}`;
+ const risk=[];
+ if(unsafe.length)risk.push(`<li><b>${pl(unsafe.length,'file')}</b> on the RAM disk (${fmt(unsafe.reduce((a,f)=>a+f.kb,0))}): ${unsafe.slice(0,3).map(f=>esc(f.name)).join(', ')}${unsafe.length>3?', …':''}</li>`);
+ if(saved)risk.push(`<li class="ok">${pl(saved,'file')} already copied to USB. Those copies are safe.</li>`);
+ if(dirty)risk.push(`<li><b>${pl(dirty,'unsaved document')}</b> in Text Editor</li>`);
+ if(S.signed.size)risk.push(NATIVE?`<li><b>Web sessions</b> for ${[...S.signed].map(esc).join(', ')} will be cleared, including any logins</li>`:`<li><b>Signed in</b> to ${[...S.signed].map(esc).join(', ')}. You'll be signed out.</li>`);
+ if(tabs)risk.push(`<li><b>${pl(tabs,'open tab')}</b> will close</li>`);
+ if(S.wifi&&S.wifi!=='Library-Guest')risk.push(`<li>The Wi-Fi password for ${esc(S.wifi)} will be forgotten</li>`);
+ const any=risk.some(r=>!r.startsWith('<li class="ok"'));
+ const body=`<p class="warn">${ic('power',18)}<span>Slate keeps nothing. Everything from this session is erased when it ends.</span></p>
+  ${any?`<ul class="risk">${risk.join('')}</ul>`:`<p class="mut">Nothing will be lost: no files, sign-ins or open tabs.</p>${saved?`<ul class="risk">${risk.join('')}</ul>`:''}`}
+  ${unsafe.length&&!HW.usb?'<p class="mut">To keep files, insert a USB drive and copy them off first.</p>':''}`;
+ const btns=[{t:'Cancel'}];
+ if(unsafe.length&&HW.usb)btns.push({t:`Copy ${pl(unsafe.length,'file')} to USB`,fn:()=>{copyAll();power(kind);return false}});
+ btns.push({t:L[1],cls:'danger',fn:()=>{wipe(kind)}});
+ ask({title:L[0],body,btns});
+}
+
+async function wipe(kind){
+ if(S.busy)return;S.busy=true;closeModal();closeMenu();
+ const o=$('#off'),n=S.wins.size,kb=totalKB();
+ const steps=[`Closing ${n} window${n==1?'':'s'}`,'Clearing browser session: cookies, cache, logins',`Releasing RAM disk (${fmt(kb)})`,kind==='end'?'Restarting the shell':kind==='restart'?'Rebooting':'Powering off'];
+ o.className='';o.hidden=false;
+ o.innerHTML=`<div class="wp"><h2>${kind==='end'?'Ending session':'Erasing session'}</h2><ol>${steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol></div>`;
+ for(const li of $$('li',o)){await sleep(kind==='end'?220:430);li.classList.add('done')}
+ await sleep(320);
+ if(NATIVE){VIEWS.clear();SHOWN.clear();await window.slate.endSession()}
+ $('#wins').innerHTML='';if(S.img)URL.revokeObjectURL(S.img);
+ if(NATIVE&&kind!=='end'&&await window.slate.power(kind)){o.className='dark';o.innerHTML='<p>Powering off…</p>';return}
+ if(kind==='shutdown'){o.className='dark';o.innerHTML=`<button id="wake">Powered off. Nothing was saved.<small>Click or press any key to boot from the USB stick${NATIVE?'<br>Dev mode: press Q to quit Slate':''}</small></button>`;$('#wake').onclick=boot;$('#wake').focus()}
+ else if(kind==='restart')boot();
+ else{o.hidden=true;start();toast('Session erased. You have a fresh desktop.')}
+}
+async function boot(){
+ const o=$('#off');o.className='booting';o.hidden=false;
+ const lines=['Booting slate.iso from USB','Mounting squashfs, read-only','Creating RAM overlay: tmpfs, 1 GB cap','Reading config.json from the stick','Starting cage, then the Slate shell'];
+ document.documentElement.style.setProperty('--acc',CONFIG.accent);
+ o.innerHTML=`<div class="bt"><div class="logo">${LOGO(48)}<span>slate</span></div><div class="pb"><i></i></div><p id="bl"></p></div>`;
+ for(let i=0;i<lines.length;i++){$('#bl').textContent=lines[i];$('.pb i',o).style.width=((i+1)/lines.length*100)+'%';await sleep(360)}
+ await sleep(260);o.hidden=true;o.className='';start();
+ toast('Welcome to Slate. Everything you do here is erased when the session ends.');
+}
+function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick()}
+
+/* ---------- events ---------- */
+$('#startBtn').innerHTML=`${LOGO(22)}<span>Slate</span>`;
+$('#pwr').innerHTML=ic('power');
+$('#startBtn').onclick=()=>$('#menu').hidden?openMenu():closeMenu();
+$('#menu').onclick=e=>{
+ const a=e.target.closest('[data-app]');if(a){openApp(a.dataset.app);return}
+ const u=e.target.closest('[data-u]');if(u){closeMenu();openUrl(u.dataset.u);return}
+ const p=e.target.closest('[data-p]');if(p)power(p.dataset.p);
+};
+$('#menu').onsubmit=e=>{e.preventDefault();const v=$('#mq input').value.trim();if(v){closeMenu();openUrl(parse(v))}};
+$('#icons').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;$$('.di').forEach(x=>x.classList.toggle('sel',x===b));if(e.detail===0||e.pointerType==='touch')openApp(b.dataset.app)});
+$('#icons').addEventListener('dblclick',e=>{const b=e.target.closest('.di');if(b)openApp(b.dataset.app)});
+$('#desk').addEventListener('pointerdown',e=>{if(!e.target.closest('.di,.win'))$$('.di').forEach(x=>x.classList.remove('sel'))});
+$('#tasks').onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;const w=S.wins.get(+b.dataset.id);if(!w)return;S.act===w.id&&!w.min?minimize(w):focus(w)};
+$('#pwr').onclick=()=>power('shutdown');
+$('#ramT').onclick=()=>openApp('system');
+$('#wifiT').onclick=()=>openApp('settings','net');
+$('#usbT').onclick=()=>openApp('files','USB');
+$('#volT').onclick=()=>{HW.mute=!HW.mute;updateTray();toast(HW.mute?'Muted':'Sound on')};
+$('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
+document.addEventListener('pointerdown',e=>{if(S)S.last=Date.now();if(!$('#menu').hidden&&!e.target.closest('#menu,#startBtn'))closeMenu()});
+document.addEventListener('pointermove',()=>{if(S)S.last=Date.now()},{passive:true});
+document.addEventListener('keydown',e=>{
+ if(S)S.last=Date.now();
+ const o=$('#off');if(!o.hidden){if(o.classList.contains('dark')){e.preventDefault();if(NATIVE&&e.key.toLowerCase()==='q')window.slate.power('quit');else boot()}return}
+ if(e.key==='Escape'){if(!$('#modal').hidden){closeModal();return}if(!$('#menu').hidden){closeMenu();return}}
+ if(!$('#modal').hidden||!S)return;
+ const w=S.wins.get(S.act);
+ if(w?.app==='calc'&&!/INPUT|TEXTAREA/.test(e.target.tagName)){
+  const m={Enter:'=','=':'=',Escape:'C',Backspace:'⌫','+':'+','-':'−','*':'×','x':'×','/':'÷','%':'%','.':'.'};
+  const k=/^\d$/.test(e.key)?e.key:m[e.key];if(k){e.preventDefault();w.key(k)}
+ }
+});
+if(NATIVE){
+ const sl=window.slate;
+ sl.onState((vid,st)=>{const x=VIEWS.get(vid);if(!x)return;
+  Object.assign(x.t,{u:st.url||x.t.u,title:st.title,loading:st.loading,back:st.back,fwd:st.fwd});
+  const site=siteFor(x.t.u);if(site)S.signed.add(site.n);
+  x.w.redrawChrome()});
+ sl.onNewTab(u=>{if(S&&!S.busy)openUrl(u)});
+ sl.onDlStart(d=>{if(S)toast(`Downloading ${d.name}…`)});
+ sl.onDlDone(d=>{if(!S)return;if(!d.ok){toast(`Download failed: ${d.name}`);return}
+  const f=addFile(d.name,d.kb,'Downloads',null);f.url=d.url;f.real=true;filesChanged();toast(`Downloaded ${d.name} (${fmt(d.kb)}) to Downloads, on the RAM disk`)});
+ sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
+ sl.onActivity(()=>{if(S)S.last=Date.now()});
+ sl.onShortcut((vid,k)=>{const x=VIEWS.get(vid);if(!x)return;const w=x.w;
+  if(k==='t'){w.newTab();focus(w);w.focusAddr()}
+  if(k==='l'){focus(w);w.focusAddr()}
+  if(k==='w'){const i=w.tabOf(vid);if(i>=0)w.closeTab(i)}});
+ requestAnimationFrame(syncViews);
+}
+setInterval(tick,1000);
+boot();
+}
+</script>
+</body>
+</html>
