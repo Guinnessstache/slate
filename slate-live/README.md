@@ -44,6 +44,7 @@ Expect 15–40 minutes and roughly 3–5 GB of temporary disk space. The output 
 
 ## Try it in a VM first
 
+- **Hyper-V** needs Windows Pro or better, with the feature turned on (`Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`, then restart). Having WSL doesn't mean Hyper-V is on. `Build-Slate.ps1 -TestVM` sets the VM up for you.
 - **Hyper-V or VirtualBox (Windows):** new VM, 4 GB RAM, attach `slate.iso` as the CD, enable EFI.
   Turn off Secure Boot in Hyper-V, or set its template to "Microsoft UEFI Certificate Authority".
 - **QEMU:** `qemu-system-x86_64 -enable-kvm -m 4096 -cdrom slate.iso`
@@ -54,6 +55,11 @@ Expect 15–40 minutes and roughly 3–5 GB of temporary disk space. The output 
   `slate/config.json` on any Windows PC to change the defaults.
 - **Rufus "DD Image mode", balenaEtcher or `dd`:** boots the same, but the stick is read-only ISO9660,
   so changing `config.json` means rebuilding.
+
+If Rufus says **"The selected cluster size is not valid for this device"**, pick a different
+cluster size (8192 bytes or 16 KB). If that fails too, clear the stick's partitions with `diskpart`
+(`list disk`, `select disk N`, `detail disk` to confirm it's the stick, then `clean`) and try again,
+or use DD Image mode.
 
 To keep the whole system in RAM so the stick can be pulled out after boot, press `e` at the boot menu
 and add `toram` to the `linux` line. This uses about 1 GB more RAM.

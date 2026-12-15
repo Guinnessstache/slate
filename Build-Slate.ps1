@@ -18,9 +18,9 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Source = $PSScriptRoot,           # folder containing slate-shell and slate-live
+  [string]$Source = '',                      # folder containing slate-shell and slate-live (default: this script's folder)
   [string]$Distro = 'Debian',                # WSL distro used for building
-  [string]$OutDir = (Join-Path $PSScriptRoot 'out'),
+  [string]$OutDir = '',                      # default: .\out next to this script
   [switch]$TestVM,                           # create/refresh Hyper-V VM "Slate-Test" and boot the ISO
   [switch]$Usb,                              # download Rufus (portable) and open it with the ISO selected
   [switch]$SkipBuild,                        # reuse out\slate.iso
@@ -29,6 +29,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in param defaults when started with -File
+# (as the Administrator relaunch does), so work the defaults out here instead.
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Source) { $Source = $here }
+if (-not $OutDir) { $OutDir = Join-Path $here 'out' }
 $env:WSL_UTF8 = '1'                          # make wsl.exe print UTF-8 instead of UTF-16
 $VMName = 'Slate-Test'
 $LinuxRoot = '/root/slate'
@@ -63,8 +68,9 @@ if ($LASTEXITCODE -eq 0) { $wslReady = $true }
 
 if ((-not $wslReady -or $TestVM) -and -not (Test-Admin)) {
   Step 'Restarting as Administrator (needed to install WSL or manage Hyper-V)'
-  $argList = @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+  $argList = @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Source', "`"$Source`"", '-OutDir', "`"$OutDir`"")
   foreach ($kv in $PSBoundParameters.GetEnumerator()) {
+    if ($kv.Key -in 'Source', 'OutDir') { continue }
     if ($kv.Value -is [switch]) { if ($kv.Value) { $argList += "-$($kv.Key)" } }
     else { $argList += "-$($kv.Key)"; $argList += "`"$($kv.Value)`"" }
   }
