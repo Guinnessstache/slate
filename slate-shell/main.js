@@ -176,6 +176,63 @@ ipcMain.on('dl:delete', (e, name) => {
   fs.rmSync(p, { force: true });
 });
 
+/* ---------- network: NetworkManager through nmcli (Slate image only) ---------- */
+// Connection profiles NetworkManager saves land in /etc on the RAM overlay, so Wi-Fi
+// passwords are forgotten at power-off like everything else.
+const NMCLI = '/usr/bin/nmcli';
+const hasNM = () => process.platform === 'linux' && fs.existsSync(NMCLI);
+function nm(args, timeout = 20000) {
+  return new Promise((resolve) => execFile(NMCLI, args, { timeout }, (err, stdout, stderr) =>
+    resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || (err && err.message) || '').trim() })));
+}
+// nmcli -t prints fields split by ':', with ':' and '\' inside values escaped by '\'.
+function nmRows(text) {
+  return text.split('\n').filter(Boolean).map((line) => {
+    const fields = [];
+    let cur = '';
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '\\' && i + 1 < line.length) { cur += line[++i]; continue; }
+      if (c === ':') { fields.push(cur); cur = ''; continue; }
+      cur += c;
+    }
+    fields.push(cur);
+    return fields;
+  });
+}
+ipcMain.handle('net:status', async (e) => {
+  if (!fromShell(e)) return null;
+  if (!hasNM()) return { available: false };
+  const d = await nm(['-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device']);
+  const devices = nmRows(d.out).map(([device, type, state, connection]) => ({ device, type, state, connection }));
+  const c = await nm(['-t', 'networking', 'connectivity']);   // full | portal | limited | none | unknown
+  return { available: true, devices, connectivity: c.out.trim() };
+});
+ipcMain.handle('net:scan', async (e) => {
+  if (!fromShell(e) || !hasNM()) return [];
+  const r = await nm(['-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list', '--rescan', 'yes'], 30000);
+  const best = new Map();                                      // one row per network name, strongest access point
+  for (const [inUse, ssid, signal, security] of nmRows(r.out)) {
+    if (!ssid) continue;                                       // hidden networks
+    const n = { ssid, signal: Number(signal) || 0, secure: Boolean(security) && security !== '--', active: inUse === '*' };
+    const old = best.get(ssid);
+    if (!old || n.active || (!old.active && n.signal > old.signal)) best.set(ssid, n);
+  }
+  return [...best.values()].sort((a, b) => (b.active - a.active) || (b.signal - a.signal));
+});
+ipcMain.handle('net:connect', async (e, ssid, password) => {
+  if (!fromShell(e) || !hasNM()) return { ok: false, err: 'Network control only works on the Slate USB image.' };
+  const args = ['device', 'wifi', 'connect', String(ssid)];
+  if (password) args.push('password', String(password));
+  const r = await nm(args, 45000);
+  return { ok: r.ok, err: r.ok ? '' : (r.err.split('\n').filter(Boolean).pop() || 'Could not connect') };
+});
+ipcMain.handle('net:disconnect', async (e, device) => {
+  if (!fromShell(e) || !hasNM()) return { ok: false, err: '' };
+  const r = await nm(['device', 'disconnect', String(device)]);
+  return { ok: r.ok, err: r.err };
+});
+
 /* ---------- info for the desktop ---------- */
 ipcMain.on('env:get', (e) => { e.returnValue = { live: LIVE, kiosk: KIOSK, platform: process.platform, electron: process.versions.electron }; });
 ipcMain.on('config:get', (e) => { e.returnValue = CONFIG; });

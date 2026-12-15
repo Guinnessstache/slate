@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('slate', {
   endSession: () => ipcRenderer.invoke('session:end'),
   power: (kind) => ipcRenderer.invoke('power', kind),
   deleteDownload: (name) => ipcRenderer.send('dl:delete', name),
+  // network (NetworkManager on the Slate image; reports available:false elsewhere)
+  net: {
+    status: () => ipcRenderer.invoke('net:status'),
+    scan: () => ipcRenderer.invoke('net:scan'),
+    connect: (ssid, password) => ipcRenderer.invoke('net:connect', ssid, password),
+    disconnect: (device) => ipcRenderer.invoke('net:disconnect', device),
+  },
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),

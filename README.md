@@ -57,8 +57,8 @@ USB → GRUB → live-boot (read-only squashfs + RAM overlay)
 
 ## Status
 
-Early prototype (v0.3). Working: the desktop, native browser tabs, downloads, wipe on shutdown, and live
-RAM stats. Still simulated: the Wi-Fi panel, copy to USB, and volume. See each folder's README for what has
+Early prototype (v0.3). Boots on real hardware. Working: the desktop, native browser tabs, downloads, wipe on shutdown,
+live RAM stats, and a real Wi-Fi panel (NetworkManager). Still simulated: copy to USB and volume. See each folder's README for what has
 been tested and what hasn't.
 
 ## License

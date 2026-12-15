@@ -268,6 +268,7 @@ const P={
  power:'<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
  wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8"/>',
  nowifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0" opacity=".35"/><path d="M3 3l18 18"/>',
+ eth:'<rect x="3" y="8" width="18" height="11" rx="2"/><path d="M8 8V5h8v3M8 13v2M12 13v2M16 13v2"/>',
  vol:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
  mute:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>',
  usb:'<path d="M12 3v13M9 6l3-3 3 3M7 11v2.5l5 3 5-3V11"/><circle cx="12" cy="19" r="2"/>'
@@ -308,7 +309,7 @@ const IDLE=[[0,'Off'],[30,'30 sec (demo)'],[300,'5 min'],[900,'15 min'],[1800,'3
 /* hardware survives wipes; session state does not */
 const HW={usb:false,files:[],mute:false};
 let S=null;
-const fresh=()=>{S={wins:new Map(),z:10,nid:1,act:null,files:[],signed:new Set(),wall:CONFIG.wallpaper,img:null,acc:CONFIG.accent,style:CONFIG.windowStyle,idle:CONFIG.idleWipeMinutes*60,wifi:'Library-Guest',last:Date.now(),boot:Date.now(),busy:false}};
+const fresh=()=>{S={wins:new Map(),z:10,nid:1,act:null,files:[],signed:new Set(),wall:CONFIG.wallpaper,img:null,acc:CONFIG.accent,style:CONFIG.windowStyle,idle:CONFIG.idleWipeMinutes*60,wifi:NATIVE?null:'Library-Guest',eth:false,last:Date.now(),boot:Date.now(),busy:false}};
 
 const fmt=kb=>kb<1024?`${kb} KB`:`${(kb/1024).toFixed(1)} MB`;
 const totalKB=()=>S.files.reduce((a,f)=>a+f.kb,0);
@@ -318,6 +319,29 @@ const parse=v=>/^https?:\/\//i.test(v)?v:(!/\s/.test(v)&&/\.[a-z]{2,}/i.test(v))
 const safeHref=u=>/^https?:/i.test(u)?esc(u):'#';
 const up=()=>{const m=Math.floor((Date.now()-S.boot)/60000);return m<1?'under a minute':m+' min'};
 
+/* real network (Slate image): NetworkManager through window.slate.net */
+const NET={status:null,list:null,scanning:false,scannedAt:0,portalFor:null};
+const netReal=()=>NATIVE&&NET.status&&NET.status.available;
+async function refreshNet(){
+ if(!NATIVE||!S)return;
+ const st=await window.slate.net.status();if(!S)return;
+ NET.status=st;
+ if(st&&st.available){
+  const wifi=st.devices.find(d=>d.type==='wifi'&&d.state.startsWith('connected'));
+  S.wifi=wifi?wifi.connection:null;
+  S.eth=st.devices.some(d=>d.type==='ethernet'&&d.state.startsWith('connected'));
+  const key=S.wifi||(S.eth?'ethernet':'');
+  if(st.connectivity==='portal'&&NET.portalFor!==key){NET.portalFor=key;toast('This network needs you to sign in. Opening its page in the browser.');openUrl('http://neverssl.com')}
+  if(st.connectivity!=='portal')NET.portalFor=null;
+ }
+ updateTray();
+}
+async function scanNet(after){
+ if(!netReal()||NET.scanning)return;
+ NET.scanning=true;after?.();
+ try{NET.list=await window.slate.net.scan();NET.scannedAt=Date.now()}finally{NET.scanning=false}
+ after?.();
+}
 let tt;
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
 
@@ -516,14 +540,29 @@ function mkSettings(c,w,tab){
    <h3>Accent color</h3><div class="accs">${ACC.map(a=>`<button data-c="${a}" style="background:${a}" aria-label="Accent ${a}" class="${S.acc===a?'on':''}"></button>`).join('')}<input type="color" value="${S.acc}" aria-label="Custom accent color"></div>
    <h3>Window style</h3><div class="seg"><button data-y="dark" class="${S.style==='dark'?'on':''}">Dark</button><button data-y="light" class="${S.style==='light'?'on':''}">Light</button></div>
    <p class="mut">Changes last until the session ends. Every boot starts from the defaults in config.json on the USB stick.</p>`,
-  net:()=>`<h3>Wi-Fi</h3><ul class="nets">${NETS.map(n=>`<li><span class="sig">${bars(n.s)}</span><span class="nn">${esc(n.n)}<small>${n.lock?'Secured':'Open'}${S.wifi===n.n?' · Connected':''}</small></span>${S.wifi===n.n?'<button data-n="">Disconnect</button>':`<button data-n="${esc(n.n)}">Connect</button>`}</li>`).join('')}</ul>
-   <h3>Ethernet</h3><p class="mut">No cable detected.</p><p class="mut">In the real build this panel drives NetworkManager over D-Bus. Wi-Fi passwords are forgotten at shutdown, like everything else.</p>`,
+  net:()=>netReal()?netPanel():netSim(),
+ };
+ const netPanel=()=>{
+  const st=NET.status,wdev=st.devices.find(d=>d.type==='wifi'),eths=st.devices.filter(d=>d.type==='ethernet');
+  if(wdev&&!NET.list&&!NET.scanning||wdev&&Date.now()-NET.scannedAt>30000&&!NET.scanning)setTimeout(()=>scanNet(()=>{if(w.tab==='net')draw()}),0);
+  const sig=v=>bars(Math.max(1,Math.ceil(v/25)));
+  const wifi=!wdev?'<p class="mut">No Wi-Fi adapter found on this PC.</p>'
+   :`<ul class="nets">${(NET.list||[]).map((n,i)=>`<li><span class="sig">${sig(n.signal)}</span><span class="nn">${esc(n.ssid)}<small>${n.secure?'Secured':'Open'}${n.active?' · Connected':''}</small></span>${n.active?`<button data-nd="${esc(wdev.device)}">Disconnect</button>`:`<button data-nc="${i}">Connect</button>`}</li>`).join('')}</ul>
+    ${NET.scanning?'<p class="mut">Scanning for networks…</p>':NET.list&&!NET.list.length?'<p class="mut">No networks found.</p>':''}
+    <div class="row"><button data-scan="1"${NET.scanning?' disabled':''}>Scan again</button></div>`;
+  const conn={full:'Online',portal:'Needs sign-in (captive portal)',limited:'Connected, but no internet',none:'Offline'}[st.connectivity]||'Unknown';
+  return `<h3>Wi-Fi</h3>${wifi}<h3>Ethernet</h3>${eths.length?eths.map(d=>`<p class="mut">${esc(d.device)}: ${d.state.startsWith('connected')?'Connected':'No cable or not connected'}</p>`).join(''):'<p class="mut">No Ethernet adapter found.</p>'}
+   <h3>Internet</h3><p class="mut">${conn}. Wi-Fi passwords are forgotten at shutdown, like everything else.</p>`;
+ };
+ const netSim=()=>`<h3>Wi-Fi</h3><ul class="nets">${NETS.map(n=>`<li><span class="sig">${bars(n.s)}</span><span class="nn">${esc(n.n)}<small>${n.lock?'Secured':'Open'}${S.wifi===n.n?' · Connected':''}</small></span>${S.wifi===n.n?'<button data-n="">Disconnect</button>':`<button data-n="${esc(n.n)}">Connect</button>`}</li>`).join('')}</ul>
+   <h3>Ethernet</h3><p class="mut">No cable detected.</p><p class="mut">Demo networks. On the Slate USB image this panel lists real Wi-Fi networks from NetworkManager.</p>`;
+ Object.assign(panels,{
   session:()=>`<h3>Idle wipe</h3><p class="mut">Erases the session after a period of inactivity, for libraries and shared PCs. A countdown warning comes first.</p>
    <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
    <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
    <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
   about:()=>`<h3>Slate 0.1 (prototype)</h3><dl class="ab"><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`
- };
+ });
  const draw=()=>{c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
  w.redraw=draw;
  c.onclick=e=>{
@@ -536,6 +575,16 @@ function mkSettings(c,w,tab){
   if((v=g('i'))!=null){S.idle=+v;S.last=Date.now();draw();toast(+v?`Idle wipe set to ${IDLE.find(x=>x[0]==+v)[1]}`:'Idle wipe off');return}
   if(e.target.closest('[data-cp]')){navigator.clipboard?.writeText(JSON.stringify(CONFIG,null,2)).then(()=>toast('config.json copied'),()=>toast('Copy was blocked here; select the text instead'));return}
   if(e.target.closest('[data-p]')){power('end');return}
+  if(g('scan')){scanNet(()=>{if(w.tab==='net')draw()});return}
+  if((v=g('nd'))!=null){window.slate.net.disconnect(v).then(r=>{toast(r.ok?'Disconnected':`Couldn't disconnect: ${r.err}`);refreshNet().then(()=>scanNet(()=>{if(w.tab==='net')draw()}))});return}
+  if((v=g('nc'))!=null){
+   const n=NET.list&&NET.list[+v];if(!n)return;
+   const go=pw=>{toast(`Connecting to ${n.ssid}…`);window.slate.net.connect(n.ssid,pw).then(r=>{
+    toast(r.ok?`Connected to ${n.ssid}`:`Couldn't connect to ${n.ssid}: ${r.err}`);
+    refreshNet().then(()=>scanNet(()=>{if(w.tab==='net')draw()}))})};
+   if(n.secure)ask({title:`Connect to ${n.ssid}`,body:'<input type="password" aria-label="Wi-Fi password" placeholder="Password">',btns:[{t:'Cancel'},{t:'Connect',cls:'danger',fn:m=>{go($('input',m).value)}}],onShow:m=>{const i=$('input',m);i.focus();i.onkeydown=e=>{if(e.key==='Enter'){const pw=i.value;closeModal();go(pw)}}}});
+   else go('');
+   return}
   if((v=g('n'))!=null){
    if(!v){S.wifi=null;updateTray();draw();return}
    const n=NETS.find(x=>x.n===v);
@@ -629,7 +678,7 @@ function updateTray(){
  const real=NATIVE&&MET,used=real?MET.used:mem().reduce((a,b)=>a+b.mb,0),total=real?MET.total:TOTAL;
  $('#ramT').textContent=`${(used/1024).toFixed(1)} / ${(total/1024).toFixed(1)} GB`;
  $('#usbT').hidden=!HW.usb;$('#usbT').innerHTML=ic('usb');
- $('#wifiT').innerHTML=ic(S.wifi?'wifi':'nowifi');$('#wifiT').title=S.wifi?`Connected to ${S.wifi}`:'Not connected';
+ $('#wifiT').innerHTML=ic(S.wifi?'wifi':S.eth?'eth':'nowifi');$('#wifiT').title=S.wifi?`Wi-Fi: ${S.wifi}`:S.eth?'Wired network connected':'Not connected';
  $('#volT').innerHTML=ic(HW.mute?'mute':'vol');
 }
 function tick(){
@@ -638,6 +687,7 @@ function tick(){
  if(!S||S.busy||!$('#off').hidden){$('#idle').hidden=true;return}
  if(d.getSeconds()%3===0){if(NATIVE)window.slate.metrics().then(m=>{MET=m;updateTray()});for(const w of S.wins.values())if(w.app==='system')w.refresh()}
  if(NATIVE)window.slate.idle().then(sec=>{if(S)S.sysIdle=sec});
+ if(NATIVE&&d.getSeconds()%10===0)refreshNet();
  if(!S.idle){$('#idle').hidden=true;return}
  // in the shell, typing inside a web page doesn't reach this document, so also use the OS idle time
  const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,S.idle/2),left=Math.ceil(S.idle-el);
@@ -704,7 +754,7 @@ async function boot(){
  await sleep(260);o.hidden=true;o.className='';start();
  toast('Welcome to Slate. Everything you do here is erased when the session ends.');
 }
-function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick()}
+function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet()}
 
 /* ---------- events ---------- */
 $('#startBtn').innerHTML=`${LOGO(22)}<span>Slate</span>`;
