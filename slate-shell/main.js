@@ -36,7 +36,13 @@ function loadConfig() {
 }
 const CONFIG = loadConfig();
 
-const BROWSER = process.env.SLATE_BROWSER || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium');
+// The image uses Debian's Chromium. Dev runs on Windows or macOS fall back to Chrome or Edge.
+const BROWSER = process.env.SLATE_BROWSER || [
+  '/usr/bin/chromium',
+  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+  path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft\\Edge\\Application\\msedge.exe'),
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((p) => fs.existsSync(p)) || 'chromium';
 const TOPLEVELS = process.env.SLATE_TOPLEVELS
   || [path.join(__dirname, '..', 'bin', 'slate-toplevels'), '/opt/slate/bin/slate-toplevels'].find((p) => fs.existsSync(p));
 

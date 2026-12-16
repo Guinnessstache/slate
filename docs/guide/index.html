@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Try Slate: step-by-step guide</title>
+<meta name="description" content="How to try Slate: download the ISO or build it on Windows with PowerShell, write a USB stick with Rufus, boot a PC from it, and check that everything works.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141517;--bg2:#1b1c1f;--bg3:#232428;--ink:#ececee;--mut:#9a9ca3;--line:#ffffff17;--acc:#ff4f00;--accs:#ff4f0022;--ok:#22c55e;--warn:#eab308}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+a{color:var(--acc)}
+code,pre{font-family:"Geist Mono",ui-monospace,Consolas,monospace;font-size:14px}
+code{background:var(--bg3);padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}
+.wrap{max-width:900px;margin:0 auto;padding:0 20px}
+h1,h2,h3{line-height:1.12;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(34px,5vw,50px);font-weight:600}
+h2{font-size:clamp(26px,3.4vw,34px);font-weight:600;margin-bottom:10px}
+h3{font-size:19px;font-weight:600;letter-spacing:-.01em;margin:30px 0 8px}
+p{margin:10px 0}
+.lead{color:var(--mut);font-size:19px;max-width:62ch;margin:14px 0 0}
+section{padding:60px 0;border-top:1px solid var(--line)}
+nav.top{position:sticky;top:0;z-index:10;background:#141517e6;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav.top .wrap{display:flex;align-items:center;gap:22px;height:60px;max-width:1180px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:19px;color:var(--ink);text-decoration:none;margin-right:auto}
+.brand svg{color:var(--acc)}
+nav.top a.l{color:var(--mut);text-decoration:none;font-size:15px;white-space:nowrap}
+nav.top a.l:hover{color:var(--ink)}
+@media(max-width:760px){nav.top a.l.o{display:none}}
+header{padding:56px 0 48px}
+.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px;margin-top:32px}
+.paths a{display:block;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:20px;text-decoration:none;color:var(--ink)}
+.paths a:hover{border-color:var(--acc)}
+.paths b{display:block;font-size:17px;margin-bottom:4px}
+.paths span{color:var(--mut);font-size:15px;display:block}
+.paths small{display:inline-block;margin-top:10px;font-family:"Geist Mono",monospace;color:var(--acc);font-size:12px}
+ol.steps{list-style:none;counter-reset:s;padding:0;margin:24px 0 0;display:grid;gap:28px}
+ol.steps>li{counter-increment:s;position:relative;padding-left:52px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:600;font-size:15px}
+ol.steps>li>b:first-child{display:block;font-size:18px;margin-bottom:2px}
+.cb{position:relative;margin:12px 0}
+.cb pre{background:#0d0e10;border:1px solid var(--line);border-radius:12px;padding:14px 16px;padding-right:76px;overflow-x:auto;margin:0;line-height:1.6;white-space:pre}
+.cb .lang{position:absolute;left:14px;top:-9px;font-size:11px;font-family:"Geist Mono",monospace;background:var(--bg);padding:0 6px;color:var(--mut);border-radius:4px}
+.cb button{position:absolute;right:8px;top:8px;border:1px solid var(--line);background:var(--bg3);color:var(--ink);border-radius:8px;font:500 13px Geist,system-ui,sans-serif;padding:5px 10px;cursor:pointer}
+.cb button:hover{border-color:var(--acc)}
+.c{color:#7d8590}
+.note{border-left:3px solid var(--acc);background:var(--bg2);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;color:#d6d7da}
+.note.w{border-left-color:var(--warn)}
+.note b{color:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:15.5px;margin:12px 0}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:500}
+td:first-child{white-space:nowrap}
+.tbl{overflow-x:auto}
+ul.check{list-style:none;padding:0;margin:14px 0;display:grid;gap:10px}
+ul.check li{position:relative;padding-left:32px}
+ul.check li::before{content:"";position:absolute;left:0;top:5px;width:18px;height:18px;border-radius:5px;border:2px solid var(--acc)}
+kbd{font-family:"Geist Mono",monospace;font-size:13px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;background:var(--bg3)}
+footer{border-top:1px solid var(--line);padding:36px 0 52px;color:var(--mut);font-size:15px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px}
+</style>
+</head>
+<body>
+
+<nav class="top"><div class="wrap">
+  <a class="brand" href="../"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="currentColor"/><path d="M15.6 8.4c-.9-.7-2.1-1.1-3.5-1.1-1.9 0-3.3.9-3.3 2.3 0 3.1 7 1.5 7 4.7 0 1.5-1.5 2.4-3.5 2.4-1.6 0-3-.4-4-1.3" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round"/></svg>Slate</a>
+  <a class="l o" href="#download">Download</a>
+  <a class="l o" href="#build">Build</a>
+  <a class="l o" href="#boot">Boot</a>
+  <a class="l o" href="#test">Test</a>
+  <a class="l" href="https://github.com/Guinnessstache/slate">GitHub</a>
+</div></nav>
+
+<header><div class="wrap">
+  <h1>Try Slate, step by step</h1>
+  <p class="lead">Everything you need to go from nothing to a PC booted into Slate, with the exact PowerShell commands to paste. Pick the path that fits.</p>
+  <div class="paths">
+    <a href="#download"><b>Use the ready-made ISO</b><span>Download, check it, write a USB stick. No building.</span><small>~15 min</small></a>
+    <a href="#build"><b>Build the ISO on Windows</b><span>One PowerShell script does the whole build through WSL.</span><small>~20–45 min first time</small></a>
+    <a href="#app"><b>Run the desktop in a window</b><span>No USB stick. Good for trying the interface or changing it.</span><small>~5 min</small></a>
+    <a href="../demo/"><b>Click around the online demo</b><span>Runs in your browser right now. Web pages are simulated.</span><small>0 min</small></a>
+  </div>
+  <div class="note"><b>You'll need:</b> a 64-bit PC to boot (4 GB RAM recommended), and a USB stick of 4 GB or more that you don't mind erasing. A USB 3 stick boots noticeably faster.</div>
+</div></header>
+
+<section id="powershell"><div class="wrap">
+  <h2>First: opening PowerShell</h2>
+  <p>Every command on this page goes into PowerShell, which comes with Windows.</p>
+  <ul>
+    <li>Press <kbd>Win</kbd>, type <b>PowerShell</b>, and press <kbd>Enter</kbd>. Or right-click the Start button and pick <b>Terminal</b>.</li>
+    <li>To paste a command, copy it with the <b>Copy</b> button here, then right-click inside the PowerShell window (or press <kbd>Ctrl</kbd>+<kbd>V</kbd>) and press <kbd>Enter</kbd>.</li>
+    <li>Lines starting with <code>#</code> are comments. PowerShell ignores them, so it's fine to paste them too.</li>
+  </ul>
+</div></section>
+
+<section id="download"><div class="wrap">
+  <h2>Path 1: use the ready-made ISO</h2>
+  <p>Every release on GitHub has a finished <code>slate.iso</code>, built and signed by GitHub Actions from the code in the repository.</p>
+  <ol class="steps">
+    <li><b>Download the ISO and its checksum</b>
+      <p>Open the <a href="https://github.com/Guinnessstache/slate/releases/latest">latest release</a> and download both <code>slate.iso</code> (about 1.3 GB) and <code>SHA256SUMS</code> into your <b>Downloads</b> folder.</p></li>
+    <li><b>Check the download isn't damaged or tampered with</b>
+      <p>This compares the file's fingerprint with the one GitHub published. It takes about 10 seconds.</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>cd $HOME\Downloads
+$expected = (Get-Content .\SHA256SUMS).Split(' ')[0]
+$actual   = (Get-FileHash .\slate.iso -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { 'OK: the ISO matches the published checksum' } else { 'MISMATCH: download it again, do not use this file' }</pre></div>
+      <p>If you see <b>MISMATCH</b>, delete <code>slate.iso</code> and download it again.</p>
+      <p><b>Optional, stronger check:</b> prove GitHub itself built this file from this repository. This needs the GitHub command-line tool, installed once with the first line:</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>winget install --id GitHub.cli
+gh auth login                      <span class="c"># one time: sign in to GitHub</span>
+gh attestation verify .\slate.iso --repo Guinnessstache/slate</pre></div>
+      <p>It should end with <b>Verification succeeded</b>.</p></li>
+    <li><b>Write the USB stick</b>
+      <p>Go on to <a href="#write">Write the stick</a> below.</p></li>
+  </ol>
+</div></section>
+
+<section id="build"><div class="wrap">
+  <h2>Path 2: build the ISO on Windows</h2>
+  <p>The <code>Build-Slate.ps1</code> script does all of it: it sets up a small Debian Linux inside Windows (WSL), builds the ISO there, and copies it back to an <code>out</code> folder. You don't need to know Linux.</p>
+  <div class="note"><b>Before you start:</b> Windows 10 (version 2004 or newer) or Windows 11, an account with administrator rights, about 10 GB of free disk space, and virtualization turned on in the PC's firmware (it usually is; the script tells you if it isn't).</div>
+  <ol class="steps">
+    <li><b>Get the code</b>
+      <p><b>With Git</b> (if you have it; <code>git --version</code> tells you):</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>cd $HOME\Documents
+git clone https://github.com/Guinnessstache/slate.git
+cd slate</pre></div>
+      <p><b>Without Git:</b> on the <a href="https://github.com/Guinnessstache/slate">GitHub page</a>, click <b>Code</b> → <b>Download ZIP</b>. Right-click the ZIP in Downloads → <b>Extract All…</b> → <b>Extract</b>. Then:</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>cd $HOME\Downloads\slate-main\slate-main
+<span class="c"># let Windows run the scripts that came from the download</span>
+Get-ChildItem -Recurse | Unblock-File</pre></div></li>
+    <li><b>Run the build</b>
+      <p>From inside the <code>slate</code> folder:</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>.\Build-Slate.cmd</pre></div>
+      <p>You can also just double-click <b>Build-Slate.cmd</b> in File Explorer. Either way, a window opens and shows each step.</p></li>
+    <li><b>Answer the first-run questions</b>
+      <p>The first build on a PC may need a little setup. The script handles it and tells you what it's doing:</p>
+      <div class="tbl"><table>
+        <tr><th>If you see</th><th>Do this</th></tr>
+        <tr><td>A <b>User Account Control</b> prompt</td><td>Click <b>Yes</b>. Installing WSL needs administrator rights.</td></tr>
+        <tr><td><b>WSL was installed. Restart Windows</b></td><td>Restart, then run <code>.\Build-Slate.cmd</code> again. This happens only once.</td></tr>
+        <tr><td><b>Enter new UNIX username</b></td><td>Type any short name (for example <code>builder</code>), then any password twice. Then type <code>exit</code> and press <kbd>Enter</kbd> to let the build continue.</td></tr>
+        <tr><td><b>Upgrade the Debian WSL distro to trixie?</b></td><td>Type <code>y</code>. Only asked if you already had an older Debian in WSL.</td></tr>
+      </table></div></li>
+    <li><b>Wait for it to finish</b>
+      <p>The first build downloads about 1 GB of packages and takes roughly <b>20–45 minutes</b>. Later builds reuse that and take about <b>6–10 minutes</b>. At the end you'll see:</p>
+      <div class="cb"><span class="lang">Output</span><pre>==> Done in 06:07
+    ISO: C:\Users\you\Documents\slate\out\slate.iso
+    Log: C:\Users\you\Documents\slate\out\build.log</pre></div>
+      <p>The <code>out</code> folder also has a <code>SHA256SUMS</code> file for the ISO you just built.</p></li>
+    <li><b>Write the stick</b>
+      <p>This opens Rufus (downloaded for you the first time) with your new ISO already selected:</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>.\Build-Slate.ps1 -SkipBuild -Usb</pre></div>
+      <p>Then follow <a href="#write">Write the stick</a> from step 2.</p></li>
+  </ol>
+  <h3>Other build options</h3>
+  <div class="tbl"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td><code>.\Build-Slate.ps1</code></td><td>Build <code>out\slate.iso</code></td></tr>
+    <tr><td><code>.\Build-Slate.ps1 -TestVM</code></td><td>Build, then boot it in a Hyper-V virtual machine (Windows Pro or better, Hyper-V turned on)</td></tr>
+    <tr><td><code>.\Build-Slate.ps1 -SkipBuild -Usb</code></td><td>Skip the build and open Rufus with the last ISO</td></tr>
+    <tr><td><code>.\Build-Slate.ps1 -CleanCache</code></td><td>Throw away cached downloads and build from scratch</td></tr>
+  </table></div>
+  <p>To get the newest code later: <code>git pull</code> (or download the ZIP again), then run the build again.</p>
+</div></section>
+
+<section id="write"><div class="wrap">
+  <h2>Write the stick with Rufus</h2>
+  <div class="note w"><b>Everything on the stick is erased.</b> Double-check you've picked the right drive in Rufus.</div>
+  <ol class="steps">
+    <li><b>Get Rufus</b>
+      <p>Download the portable version from <a href="https://rufus.ie">rufus.ie</a> and open it. (If you built with <code>-Usb</code>, it's already open.)</p></li>
+    <li><b>Pick the stick and the ISO</b>
+      <p>Under <b>Device</b>, choose your USB stick. Under <b>Boot selection</b>, click <b>SELECT</b> and pick <code>slate.iso</code>. Leave the other settings as they are.</p></li>
+    <li><b>Click START, then choose "ISO Image mode"</b>
+      <p>Rufus asks how to write the image. Pick <b>Write in ISO Image mode (Recommended)</b> and click <b>OK</b>. That keeps the stick readable in Windows, so you can edit <code>slate\config.json</code> on it later (wallpaper, pinned sites, idle timer).</p>
+      <p>If Rufus offers to download extra files (for example a newer GRUB or syslinux), click <b>Yes</b>.</p></li>
+    <li><b>Wait for READY</b>
+      <p>Writing takes 2–10 minutes depending on the stick. Close Rufus when the bar says <b>READY</b>.</p></li>
+  </ol>
+  <p><b>"The selected cluster size is not valid for this device":</b> change <b>Cluster size</b> to 8192 bytes or 16 kilobytes and try again. Still failing? Choose <b>Write in DD Image mode</b> when Rufus asks. It boots the same, but <code>config.json</code> can't be edited on the stick.</p>
+</div></section>
+
+<section id="boot"><div class="wrap">
+  <h2>Boot a PC from the stick</h2>
+  <ol class="steps">
+    <li><b>Plug the stick in and power the PC on</b>
+      <p>Right away, tap the boot-menu key until a list of drives appears:</p>
+      <div class="tbl"><table>
+        <tr><th>PC brand</th><th>Boot-menu key</th></tr>
+        <tr><td>Dell, Lenovo, Acer, Toshiba</td><td><kbd>F12</kbd> (some Lenovo laptops: the small Novo button)</td></tr>
+        <tr><td>HP</td><td><kbd>F9</kbd>, or <kbd>Esc</kbd> then <kbd>F9</kbd></td></tr>
+        <tr><td>ASUS</td><td><kbd>F8</kbd> or <kbd>Esc</kbd></td></tr>
+        <tr><td>MSI, Gigabyte desktops</td><td><kbd>F11</kbd> or <kbd>F12</kbd></td></tr>
+        <tr><td>Microsoft Surface</td><td>Hold <b>Volume Down</b>, press and release Power, keep holding until the logo appears</td></tr>
+      </table></div>
+      <p>From Windows you can also go to <b>Settings → System → Recovery → Advanced startup → Restart now</b>, then <b>Use a device</b>.</p></li>
+    <li><b>Choose the USB stick</b>
+      <p>It may be listed as <b>UEFI: (stick name)</b>. Pick that one if both a UEFI and a non-UEFI entry appear.</p></li>
+    <li><b>Wait for the desktop</b>
+      <p>The Slate boot menu shows for a few seconds, then the desktop appears, usually in under a minute. Some PCs with NVIDIA graphics pause for about 30 seconds during boot because of a firmware bug. That's expected, and the desktop still comes up.</p></li>
+  </ol>
+  <p><b>The PC won't boot the stick:</b> Slate works with Secure Boot, but if a PC refuses it, turn Secure Boot off in the firmware settings (usually <kbd>F2</kbd> or <kbd>Del</kbd> at power-on) and try again. On older PCs, turn on <b>USB boot</b> or <b>Legacy/CSM</b> support.</p>
+  <p><b>When you're done,</b> use <b>Shut down</b> in Slate's start menu and remove the stick. The PC starts its normal operating system again; nothing on its drive was touched.</p>
+</div></section>
+
+<section id="test"><div class="wrap">
+  <h2>What to try</h2>
+  <p>A quick checklist that covers the important parts. Anything that doesn't work, please <a href="https://github.com/Guinnessstache/slate/issues/new">open an issue</a> with the PC model.</p>
+  <ul class="check">
+    <li><b>Network:</b> click the Wi-Fi icon in the taskbar, pick a network and connect. Or plug in a network cable.</li>
+    <li><b>Browser:</b> open Gmail or Outlook from the start menu and sign in. Pages open in a full Chromium window, listed in the taskbar.</li>
+    <li><b>Switching:</b> click the browser's taskbar button to minimize it and again to bring it back. Click the clock; the page should stay in front.</li>
+    <li><b>Camera and mic:</b> join a test call in Teams or Google Meet.</li>
+    <li><b>Sound:</b> click the speaker icon, change the volume, and pick another output in <b>Settings → Sound</b>. The keyboard's volume keys should work too.</li>
+    <li><b>Bluetooth:</b> <b>Settings → Bluetooth → Search</b>, then pair headphones or a mouse.</li>
+    <li><b>Files and USB:</b> download a file, plug in a second USB drive, and use <b>Copy to USB</b> in Files. Eject it from Files before unplugging.</li>
+    <li><b>The warning:</b> press the PC's power button once. Slate lists what will be erased and offers to copy your files first.</li>
+    <li><b>End session:</b> start menu → <b>End session</b>. Everything is wiped in a few seconds and you get a fresh desktop, without rebooting.</li>
+  </ul>
+</div></section>
+
+<section id="app"><div class="wrap">
+  <h2>Path 3: run the desktop in a window</h2>
+  <p>To try the interface or change it without a USB stick, run the desktop as an ordinary app. Web pages open in your installed Chrome or Edge. Wi-Fi, sound, Bluetooth, USB and power controls only work on the real stick, so they show placeholders here.</p>
+  <ol class="steps">
+    <li><b>Install Node.js</b> (once)
+      <div class="cb"><span class="lang">PowerShell</span><pre>winget install --id OpenJS.NodeJS.LTS</pre></div>
+      <p>Close PowerShell and open it again afterwards, so it finds the <code>npm</code> command.</p></li>
+    <li><b>Get the code</b>
+      <p>Same as <a href="#build">Path 2, step 1</a>.</p></li>
+    <li><b>Start it</b>
+      <div class="cb"><span class="lang">PowerShell</span><pre>cd slate-shell
+npm install        <span class="c"># first time only, about a minute</span>
+npm start          <span class="c"># a window; use  npm run kiosk  for full screen</span></pre></div>
+      <p><b>Shut down</b> in this mode only shows the "powered off" screen. Press any key to "boot" again, or <kbd>Q</kbd> to quit.</p></li>
+  </ol>
+  <p><b>"running scripts is disabled on this system"</b> when you run <code>npm</code>: run <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code>, answer <code>Y</code>, and try again.</p>
+</div></section>
+
+<section id="trouble"><div class="wrap">
+  <h2>If something goes wrong</h2>
+  <div class="tbl"><table>
+    <tr><th>Message</th><th>Fix</th></tr>
+    <tr><td>…is not digitally signed. You cannot run this script…</td><td>Windows blocks scripts from a downloaded ZIP. In the <code>slate</code> folder run <code>Get-ChildItem -Recurse | Unblock-File</code>, or use <code>.\Build-Slate.cmd</code>, which isn't affected.</td></tr>
+    <tr><td>…running scripts is disabled on this system…</td><td>Use <code>.\Build-Slate.cmd</code>, or run <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code> once.</td></tr>
+    <tr><td>The term '.\Build-Slate.cmd' is not recognized</td><td>PowerShell isn't in the <code>slate</code> folder. <code>cd</code> into the folder that holds <code>Build-Slate.cmd</code> (<code>dir</code> shows what's there).</td></tr>
+    <tr><td>Please enable the Virtual Machine Platform…</td><td>Turn on virtualization (Intel VT-x or AMD SVM) in the PC's firmware settings, then run the build again.</td></tr>
+    <tr><td>Build failed: see build.log</td><td>Open <code>out\build.log</code> and search for <code>E:</code>. Network hiccups are the usual cause: run the build again. If it keeps failing, try <code>.\Build-Slate.ps1 -CleanCache</code>, and attach the log to a GitHub issue.</td></tr>
+  </table></div>
+  <p>Still stuck? <a href="https://github.com/Guinnessstache/slate/issues/new">Open an issue</a> with what you ran and what it printed.</p>
+</div></section>
+
+<footer><div class="wrap">
+  <a href="../">Slate home</a>
+  <a href="https://github.com/Guinnessstache/slate">Source on GitHub</a>
+  <a href="https://github.com/Guinnessstache/slate/issues">Report an issue</a>
+  <a href="../demo/">Try the demo</a>
+</div></footer>
+
+<script>
+// Copy buttons for every command block (comments copy too; PowerShell ignores them)
+document.querySelectorAll('.cb').forEach(function (box) {
+  if (box.querySelector('.lang') && box.querySelector('.lang').textContent === 'Output') return;
+  var b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Copy';
+  b.addEventListener('click', function () {
+    var text = box.querySelector('pre').innerText;
+    var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1400); };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+  });
+  box.appendChild(b);
+});
+</script>
+</body>
+</html>

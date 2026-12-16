@@ -4,8 +4,8 @@
 
 A stateless desktop that boots from a USB stick. Slate is a small Debian system whose entire
 desktop is an HTML "OS" (windows, taskbar, start menu, browser, files, text editor, calculator,
-settings), running fullscreen in Electron. Browser tabs are real Chromium, so Gmail, Office 365
-and other web apps work normally.
+settings), running in Electron. Web pages open in real Chromium windows, so Gmail, Office 365 and
+other web apps work normally, sign-in included.
 
 Nothing is kept. Logins, cookies, downloads and settings live in RAM, and shutting down shows a
 warning before everything is erased. Plug the stick into a PC, use it, power off, and the PC is
@@ -20,29 +20,62 @@ untouched.
 | `Build-Slate.ps1` / `.cmd` | One-click Windows build through WSL, with optional Hyper-V test VM and Rufus |
 | `.github/workflows/build-iso.yml` | Builds the ISO on GitHub Actions and attaches it to releases |
 
-## Quick start
+## Try it
 
-**Try the desktop in a window** (Windows, macOS or Linux, Node 22+):
+**Step-by-step guide with every click and PowerShell command: https://guinnessstache.github.io/slate/guide/**
+
+### Use the ready-made ISO (no building)
+
+1. From the [latest release](https://github.com/Guinnessstache/slate/releases/latest), download
+   `slate.iso` and `SHA256SUMS` into your Downloads folder.
+2. Check the download in PowerShell:
+   ```powershell
+   cd $HOME\Downloads
+   $expected = (Get-Content .\SHA256SUMS).Split(' ')[0]
+   $actual   = (Get-FileHash .\slate.iso -Algorithm SHA256).Hash.ToLower()
+   if ($actual -eq $expected) { 'OK: the ISO matches' } else { 'MISMATCH: download it again' }
+   ```
+3. Write it to a USB stick (4 GB+, it gets erased) with [Rufus](https://rufus.ie): pick the stick,
+   **SELECT** the ISO, **START**, and choose **Write in ISO Image mode**.
+4. Boot the PC from the stick: tap the boot-menu key at power-on (**F12** on Dell/Lenovo/Acer,
+   **F9** on HP, **F8** or **Esc** on ASUS) and pick the USB stick.
+
+### Build the ISO on Windows
+
+Needs Windows 10 (2004+) or 11, admin rights and about 10 GB free. The script installs WSL and
+Debian if they're missing (the first time, it may ask you to restart Windows and to pick a Linux
+username and password).
+```powershell
+cd $HOME\Documents
+git clone https://github.com/Guinnessstache/slate.git
+cd slate
+.\Build-Slate.cmd                    # builds out\slate.iso (20-45 min the first time, 6-10 after)
+.\Build-Slate.ps1 -SkipBuild -Usb    # opens Rufus with the new ISO selected
 ```
-cd slate-shell
+No Git? Use **Code → Download ZIP**, extract it, `cd` into the folder, and run
+`Get-ChildItem -Recurse | Unblock-File` once before the build. Other options: `-TestVM` boots the ISO
+in Hyper-V, `-CleanCache` rebuilds from scratch.
+
+### Run the desktop in a window (no USB stick)
+
+```powershell
+winget install --id OpenJS.NodeJS.LTS   # once; then reopen PowerShell
+cd slate\slate-shell
 npm install
 npm start
 ```
+Web pages open in your installed Chrome or Edge. Wi-Fi, sound, Bluetooth and USB controls only work
+on the real stick.
 
-**Build the bootable ISO on Windows:**
-```powershell
-.\Build-Slate.ps1            # builds out\slate.iso through WSL Debian
-.\Build-Slate.ps1 -TestVM    # ...then boots it in Hyper-V
-.\Build-Slate.ps1 -SkipBuild -Usb   # opens Rufus to write a stick
+### Other ways to build
+
+**On Linux:** `sudo bash slate-live/build.sh` on Debian 13, or `bash slate-live/docker-build.sh` anywhere with Docker.
+
+**On GitHub:** Actions → *Build ISO* → *Run workflow*, or push a `v*` tag to get the ISO attached to a release.
+
+**Verify a release more strongly.** Besides `SHA256SUMS`, each release has a build-provenance attestation signed by GitHub Actions:
 ```
-
-**Build on Linux:** `sudo bash slate-live/build.sh` on Debian 13, or `bash slate-live/docker-build.sh` anywhere with Docker.
-
-**Or let GitHub build it:** Actions → *Build ISO* → *Run workflow*, or push a `v*` tag to get the ISO attached to a release.
-
-**Verify the download** before trusting it. Each release has a `SHA256SUMS` file and a build-provenance attestation signed by GitHub Actions:
-```
-sha256sum -c SHA256SUMS                                        # Linux / WSL
+sha256sum -c SHA256SUMS                                        # Linux / WSL (PowerShell version above)
 gh attestation verify slate.iso --repo Guinnessstache/slate    # proves GitHub built it from this repo
 ```
 
