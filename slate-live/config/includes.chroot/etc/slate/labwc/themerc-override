@@ -1,0 +1,15 @@
+# Window frames to match the Slate desktop (dark, orange accent).
+border.width: 1
+window.active.border.color: #2a2b30
+window.inactive.border.color: #1c1d21
+window.active.title.bg.color: #1c1d21
+window.inactive.title.bg.color: #141517
+window.active.label.text.color: #e8e8ea
+window.inactive.label.text.color: #8a8b90
+window.active.button.unpressed.image.color: #e8e8ea
+window.inactive.button.unpressed.image.color: #8a8b90
+window.label.text.justify: center
+osd.bg.color: #1c1d21
+osd.border.color: #ff4f00
+osd.label.text.color: #e8e8ea
+window-switcher.item.active.border.color: #ff4f00

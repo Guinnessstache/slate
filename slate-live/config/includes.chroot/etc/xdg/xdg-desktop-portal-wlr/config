@@ -1,0 +1,3 @@
+# Slate: share the whole screen without asking which monitor (no picker app installed).
+[screencast]
+chooser_type=none

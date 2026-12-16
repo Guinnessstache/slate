@@ -1,0 +1,17 @@
+{
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddPersonEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "BackgroundModeEnabled": false,
+  "MetricsReportingEnabled": false,
+  "PromptForDownloadLocation": false,
+  "RestoreOnStartup": 5,
+  "ExtensionInstallBlocklist": ["*"],
+  "URLBlocklist": ["file://*", "chrome://flags", "chrome://settings/reset"],
+  "URLAllowlist": ["file:///tmp/slate-*"]
+}

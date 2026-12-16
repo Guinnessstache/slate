@@ -1,0 +1,4 @@
+# Run by labwc once the session starts (sourced by sh).
+# Hand the Wayland display to D-Bus services (the screen-sharing portal needs it).
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE >/dev/null 2>&1
+/usr/local/bin/slate-shell-loop >/dev/null 2>&1 &

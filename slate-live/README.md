@@ -1,7 +1,8 @@
-# Slate live image (v0.3)
+# Slate live image (v0.4)
 
 Builds `slate.iso`: Debian 13 (trixie) that boots from USB, logs in automatically and runs the Slate
-shell fullscreen under `cage`. There's no other desktop, no console to switch to and no root access.
+desktop under the `labwc` window manager, with web pages in real Chromium windows. There's no other
+desktop, no terminal, no console to switch to and no root access.
 Everything runs from RAM and is gone at power-off.
 
 ## What boots
@@ -10,23 +11,32 @@ Everything runs from RAM and is gone at power-off.
 BIOS/UEFI (Secure Boot OK, signed shim)
  → GRUB/syslinux → live-boot: read-only squashfs + RAM overlay
  → getty auto-login as "slate" on tty1 (no other consoles)
- → ~/.bash_profile → slate-session → cage → Electron → Slate desktop
+ → ~/.bash_profile → slate-session → labwc
+     ├─ Electron → Slate desktop (wallpaper, taskbar, Files, Settings…)
+     └─ Chromium windows for web pages, opened by Slate, profile in RAM
 ```
 
 | Piece | Where | What it does |
 |---|---|---|
 | Boot options | `auto/config` | `noroot` (no sudo), user `slate`, US keyboard, America/New_York time zone |
-| Packages | `config/package-lists/slate.list.chroot` | cage, Mesa, Electron libraries, fonts, NetworkManager, PipeWire, udisks2. Firmware comes from `--firmware-chroot` |
-| Power key | `etc/systemd/logind.conf.d/slate.conf` | Tap: Slate's erase warning. Hold: hard power-off. No spare consoles |
+| Packages | `config/package-lists/slate.list.chroot` | labwc, Chromium, Mesa, Electron libraries, fonts, NetworkManager, PipeWire, BlueZ, the screen-sharing portal, udisks2. Firmware comes from `--firmware-chroot` |
+| Window manager | `etc/slate/labwc/` | `rc.xml`: a 48 px margin keeps the taskbar above maximized windows; the Slate desktop never comes forward on a click, only when Slate raises it; only Alt+Tab, Alt+F4 (browser windows), Super and the volume/power keys are bound. No desktop or window menus |
+| Taskbar helper | `helper/slate-toplevels.c` | Built by `build.sh` into `/opt/slate/bin`. Lists windows through `wlr-foreign-toplevel` and switches, minimizes and closes them for the taskbar |
+| Keys | `usr/local/bin/slate-ctl` | labwc runs it for volume, mic-mute, power and Super, whichever window has focus, and it tells the shell through a FIFO |
+| Browser policy | `etc/chromium/policies/managed/slate.json` | No browser sign-in or sync, no password saving or autofill, no extensions, no guest or extra profiles, `file://` blocked except Slate's own downloads |
+| Screen sharing | `etc/xdg-desktop-portal/`, `etc/xdg/xdg-desktop-portal-wlr/` | Teams, Meet and Zoom on the web share the whole screen through `xdg-desktop-portal-wlr`. Not tested yet |
+| Power key | `etc/systemd/logind.conf.d/slate.conf` | logind ignores a tap; labwc passes it to Slate's erase warning. Hold: hard power-off. No spare consoles |
 | RAM cap | `etc/systemd/system/tmp.mount.d/size.conf` | `/tmp` (downloads + browser profile) capped at 25% of RAM |
 | Permissions | `etc/polkit-1/rules.d/50-slate.rules` | The slate user may power off, reboot, manage Wi-Fi and mount USB drives. Nothing else |
 | Internal disks | hook → udev rule | The PC's own drives are never auto-mounted |
+| Sound + Bluetooth | package list, hook | PipeWire (`wpctl`, `pw-dump`) and BlueZ (`bluetoothctl`) drive Settings > Sound and Settings > Bluetooth; `slate` is in the `bluetooth` group |
 | Firewall | `etc/nftables.conf` | Default-deny inbound: only replies to connections Slate opened, plus DHCP and essential ICMP. No answer to pings |
 | Defaults | `config/includes.binary/slate/config.json` | Ends up on the stick as `/slate/config.json` |
 
 ## Build it
 
-You need the `slate-shell` folder sitting next to `slate-live` (the zip already has them laid out that
+The build compiles one small C helper, so it also installs `gcc` and the Wayland headers on the build
+machine (both build scripts do this for you). You need the `slate-shell` folder sitting next to `slate-live` (the zip already has them laid out that
 way). Choose one option:
 
 **A. Docker (simplest).** From WSL, with Docker Desktop's WSL integration turned on:
@@ -41,7 +51,7 @@ sudo bash ./build.sh
 ```
 
 Expect 15–40 minutes and roughly 3–5 GB of temporary disk space. The output is `slate-live/slate.iso`
-(estimated 0.8–1.2 GB). `build.log` has everything if a step fails.
+(about 1.3 GB with Chromium). `build.log` has everything if a step fails.
 
 ## Try it in a VM first
 
@@ -67,17 +77,19 @@ and add `toram` to the `linux` line. This uses about 1 GB more RAM.
 
 ## Checked vs not yet checked
 
-I couldn't reach Debian's mirrors from my build environment, so **this image hasn't been built or
-booted yet**. What was checked: every script passes `bash -n` and `shellcheck`, and the polkit rule
-parses as JavaScript. Watch these on the first build and boot:
+Built and booted on real hardware up to v0.3 (cage). v0.4 replaces cage with labwc and the built-in
+browser tabs with Chromium. Tested headless with labwc 0.7, Electron 45.7 and Chromium: the desktop
+fills the screen, browser windows open maximized above the taskbar, clicking the taskbar never hides
+the page, the start menu, Slate's apps and the power key bring the desktop forward, taskbar buttons
+switch and minimize browser windows, downloads appear in Files, and End session closes the browser
+and erases its profile and downloads. If the shell crashes, the restarted shell closes the orphaned
+browser and erases its files.
 
-1. **Package names.** If apt can't find one, it will say so in `build.log`. Trixie renamed some
-   libraries to `…t64`, which this list already uses.
-2. **The power key under cage.** A tap should show Slate's warning. If nothing happens, cage isn't
-   forwarding `KEY_POWER`, and the fallback is a small evdev listener.
-3. **Idle wipe.** Under Wayland the OS idle time may read 0. That fails safe: it never wipes while
+Watch these on the first v0.4 boot:
+
+1. **labwc 0.8 vs 0.7.** Debian 13 ships a newer labwc than the one tested. `onRelease` on the Super
+   key only exists there; if Super does nothing, it's that line in `rc.xml`.
+2. **Google sign-in in Chromium.** Tested on hardware: works. Sound and Bluetooth also work.
+3. **Screen sharing** in Teams or Meet: it should share the whole screen without asking which one.
+4. **Idle wipe.** Under Wayland the OS idle time may read 0. That fails safe: it never wipes while
    someone is active.
-4. **Sign-in popups.** A Google or Microsoft sign-in popup should take over the screen, then return
-   to Slate when it closes.
-5. **Wi-Fi.** NetworkManager is installed, but Slate's Wi-Fi panel is still simulated. For now, a
-   wired connection is the easy test.

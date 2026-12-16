@@ -68,6 +68,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .tk::after{content:"";position:absolute;left:30%;right:30%;bottom:2px;height:3px;border-radius:2px;background:#ffffff40}
 .tk.on{background:#ffffff1c!important}.tk.on::after{background:var(--acc);left:18%;right:18%}
 .tk.mn{opacity:.65}
+.tk.xw .mini{background:#1240e0}
 #tray{display:flex;align-items:center;gap:2px;flex:none}
 #tray .ram{font-size:12.5px;font-variant-numeric:tabular-nums;color:#c5c6ca}
 #clock{flex-direction:column;align-items:flex-end!important;justify-content:center;gap:0!important;line-height:1.15;font-variant-numeric:tabular-nums}
@@ -119,6 +120,18 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .dlg input[type=password],.dlg input[type=text]{width:100%;height:42px;border-radius:9px;border:1px solid var(--wln);background:var(--fld);padding:0 12px;font-size:16px}
 .pick{display:grid;gap:6px;margin-top:8px}
 .pick button{text-align:left;min-height:42px;padding:0 12px;border-radius:9px;border:1px solid var(--wln);background:var(--fld)}
+#volPop{position:fixed;right:12px;bottom:56px;z-index:6500;width:min(320px,calc(100vw - 24px));padding:16px;border-radius:14px;background:#1b1c1ff5;border:1px solid #ffffff17;box-shadow:0 18px 50px #000a;color:#ececee;display:grid;gap:12px}
+#volPop .vr{display:flex;align-items:center;gap:10px}
+#volPop button{width:40px;height:40px;border-radius:10px;border:1px solid #ffffff1c;background:#25262b;display:grid;place-items:center;flex:none}
+#volPop input[type=range],.sp input[type=range]{flex:1;accent-color:var(--acc);height:28px}
+#volPop .vn{width:40px;text-align:right;font-variant-numeric:tabular-nums;font-size:14px;color:#c5c6ca}
+#volPop a{color:var(--acc);font-size:14px;cursor:pointer}
+.dev{list-style:none;margin:0;padding:0}
+.dev li{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--wln)}
+.dev .nn{flex:1}
+.vrow{display:flex;align-items:center;gap:12px;margin:6px 0}
+.vrow .vn{width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--mut)}
+#toast.inbar{bottom:5px;right:auto;left:50%;transform:translateX(-50%);padding:9px 16px;border-left:0;border-radius:19px;box-shadow:none;background:var(--acc);color:#fff;white-space:nowrap}
 #toast{position:fixed;right:12px;bottom:60px;z-index:7000;max-width:min(380px,calc(100vw - 24px));padding:12px 16px;border-radius:12px;background:#222327;color:#f0f0f2;border-left:4px solid var(--acc);box-shadow:0 12px 30px #0008;font-size:14px}
 #idle{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:7500;width:max-content;max-width:calc(100vw - 24px);padding:12px 18px;border-radius:12px;background:var(--acc);color:#fff;font-size:14.5px;box-shadow:0 12px 30px #0008}
 #off{position:fixed;inset:0;z-index:9999;background:#000;color:#d8d9dc;display:grid;place-items:center;padding:24px}
@@ -139,6 +152,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 </style>
 <div id="modal" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div id="volPop" role="dialog" aria-label="Volume" hidden></div>
 <div id="idle" role="alert" hidden></div>
 <div id="off"></div>
 
@@ -287,6 +301,11 @@ const NATIVE=!!window.slate;
 if(NATIVE){const c={...window.slate.config};delete c._source;Object.assign(CONFIG,c)}
 let VID=1,MET=null;
 const VIEWS=new Map(),SHOWN=new Map();
+/* real windows the window manager reports (Chromium), only in the Slate shell */
+const XW=new Map();let XFRONT=null;
+const raise=()=>{if(NATIVE)window.slate.windows.raiseSelf()};
+const browserOnTop=()=>XFRONT!=null&&XW.has(XFRONT);
+const xwTitle=t=>String(t||'Browser').replace(/\s[-–—]\s(Chromium|Google Chrome.*)$/,'')||'Browser';
 const NEWTAB='slate://newtab';
 const SITES=[
  {n:'Gmail',u:'https://mail.google.com',c:'#d93025',mb:450,dl:[['Invoice-December.pdf',214],['Field-trip-form.docx',48],['IMG_2231.jpg',2860]]},
@@ -358,8 +377,29 @@ function checkImageAge(){
  if(old){t.textContent=`Image ${age} days old`;t.title='This Slate image is out of date. Ask IT for a current one: browser security fixes ship every few weeks.';
   setTimeout(()=>toast(`This Slate image is ${age} days old. Ask IT for an updated one: it may be missing browser security fixes.`),3800)}
 }
+/* sound (PipeWire) and Bluetooth (BlueZ) on the Slate image; simulated in the browser demo */
+const AUD={st:null};
+const audioReal=()=>NATIVE&&AUD.st&&AUD.st.available;
+async function refreshAudio(){if(!NATIVE)return;AUD.st=await window.slate.audio.state();updateTray();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='sound')w.redraw()}
+async function setAudio(kind,change){
+ if(audioReal()){await window.slate.audio.set(kind,change);await refreshAudio()}
+ else{if(kind==='output'){if('muted'in change)HW.mute=change.muted;if('volume'in change)HW.vol=change.volume}updateTray()}
+ if(!$('#volPop').hidden)drawVolPop();
+}
+const outVol=()=>audioReal()?AUD.st.output:{volume:HW.vol??0.6,muted:HW.mute};
+function drawVolPop(){
+ const v=outVol(),pct=Math.round((v.volume??0)*100);
+ $('#volPop').innerHTML=`<div class="vr"><button id="vpMute" aria-label="${v.muted?'Unmute':'Mute'}">${ic(v.muted?'mute':'vol')}</button><input id="vpVol" type="range" min="0" max="100" value="${pct}" aria-label="Volume"><span class="vn">${pct}%</span></div>
+  ${audioReal()&&AUD.st.sinks.length>1?`<div class="mut" style="margin:0">Output: ${esc((AUD.st.sinks.find(x=>x.name===AUD.st.defaultSink)||{}).desc||'default')}</div>`:''}<a id="vpMore">Sound settings</a>`;
+ $('#vpMute').onclick=()=>setAudio('output',{muted:!v.muted});
+ const r=$('#vpVol');r.oninput=()=>{$('#volPop .vn').textContent=r.value+'%'};r.onchange=()=>setAudio('output',{volume:r.value/100,muted:false});
+ $('#vpMore').onclick=()=>{$('#volPop').hidden=true;openApp('settings','sound')};
+}
+const BT={st:null,busy:''};
+const btReal=()=>NATIVE&&BT.st&&BT.st.available;
+async function refreshBt(){if(!NATIVE)return;BT.st=await window.slate.bt.state();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='bt')w.redraw()}
 let tt;
-function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.toggle('inbar',browserOnTop());t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
 
 /* ---------- apps ---------- */
 const APPS={
@@ -415,7 +455,7 @@ function mkBrowser(c,w,url){
   }else{
    const s=siteFor(t.u),nm=s?.n||host(t.u),mb=s?.mb||300,signed=S.signed.has(nm);
    view.innerHTML=`<div class="wvh"><span class="fav" style="background:${s?.c||'#52525b'}">${esc(nm[0].toUpperCase())}</span><div><b>${esc(nm)}</b><small>${esc(t.u)}</small></div><span class="st">Loading…</span></div><div class="lb"><i></i></div>
-   <div class="wvb"><p>In the real Slate build, this tab is a native Chromium <code>WebContentsView</code> placed under this window frame, so ${esc(nm)} loads exactly as it would in Chrome. This preview can't show the page itself, because sites like Gmail and Office 365 refuse to load inside an iframe.</p>
+   <div class="wvb"><p>In the real Slate build, ${esc(nm)} opens in a real Chromium window, so it loads and signs in exactly as it would in Chrome. This preview can't show the page itself, because sites like Gmail and Office 365 refuse to load inside an iframe.</p>
    <dl><dt>Session</dt><dd>In-memory partition, never written to disk</dd><dt>Popups</dt><dd>Sign-in popups open as new Slate windows</dd><dt>Est. RAM</dt><dd>~${mb} MB for this tab</dd><dt>Signed in</dt><dd>${signed?'Yes, until the session ends':'No'}</dd></dl>
    <div class="row"><button data-s="sign"${signed?' disabled':''}>${signed?'Signed in':'Simulate sign-in'}</button><button data-s="dl">Simulate a download</button><a href="${safeHref(t.u)}" target="_blank" rel="noopener">Open the real site ↗</a></div></div>`;
    setTimeout(()=>{const st=$('.st',view);if(st)st.textContent='Loaded'},900);
@@ -456,7 +496,7 @@ function syncViews(){
    const vEl=$('.view',w.el),r=vEl.getBoundingClientRect(),z=+w.el.style.zIndex;
    if(r.width<2||r.height<2)continue;
    const over=[...S.wins.values()].some(o=>o!==w&&!o.min&&+o.el.style.zIndex>z&&hit(r,o.el.getBoundingClientRect()))
-     ||['#toast','#idle'].some(s=>!$(s).hidden&&hit(r,$(s).getBoundingClientRect()));
+     ||['#toast','#idle','#volPop'].some(s=>!$(s).hidden&&hit(r,$(s).getBoundingClientRect()));
    if(over)continue;
    live.add(t.vid);
    const k=[r.x,r.y,r.width,r.height].map(Math.round).join();
@@ -573,13 +613,31 @@ function mkSettings(c,w,tab){
  const netSim=()=>`<h3>Wi-Fi</h3><ul class="nets">${NETS.map(n=>`<li><span class="sig">${bars(n.s)}</span><span class="nn">${esc(n.n)}<small>${n.lock?'Secured':'Open'}${S.wifi===n.n?' · Connected':''}</small></span>${S.wifi===n.n?'<button data-n="">Disconnect</button>':`<button data-n="${esc(n.n)}">Connect</button>`}</li>`).join('')}</ul>
    <h3>Ethernet</h3><p class="mut">No cable detected.</p><p class="mut">Demo networks. On the Slate USB image this panel lists real Wi-Fi networks from NetworkManager.</p>`;
  Object.assign(panels,{
+  sound:()=>{
+   if(!audioReal())return `<h3>Output</h3><div class="vrow">${ic(HW.mute?'mute':'vol')}<input type="range" data-av="output" min="0" max="100" value="${Math.round((HW.vol??0.6)*100)}" aria-label="Output volume"><span class="vn">${Math.round((HW.vol??0.6)*100)}%</span></div><p class="mut">Demo controls. On the Slate USB image this page lists your real speakers, headsets, HDMI outputs and microphones.</p>`;
+   const a=AUD.st,row=(kind,v,label)=>{const p=Math.round((v.volume??0)*100);return `<div class="vrow"><button data-am="${kind}" aria-label="${v.muted?'Unmute':'Mute'} ${label}">${ic(v.muted?'mute':'vol')}</button><input type="range" data-av="${kind}" min="0" max="100" value="${p}" aria-label="${label} volume"><span class="vn">${v.muted?'muted':p+'%'}</span></div>`};
+   const list=(items,def,kind)=>items.length?`<ul class="dev">${items.map(d=>`<li><span class="nn">${esc(d.desc)}${d.name===def?'<small style="display:block;color:var(--mut)">In use</small>':''}</span>${d.name===def?'':`<button data-ad="${kind}:${d.id}">Use</button>`}</li>`).join('')}</ul>`:'<p class="mut">None found.</p>';
+   return `<h3>Output</h3>${row('output',a.output,'Output')}${list(a.sinks,a.defaultSink,'output')}
+    <h3>Microphone</h3>${row('input',a.input,'Microphone')}${list(a.sources,a.defaultSource,'input')}
+    <p class="mut">Headsets and HDMI screens appear here when plugged in or connected over Bluetooth. Sites still ask before using the microphone.</p>`;
+  },
+  bt:()=>{
+   if(!btReal())return `<h3>Bluetooth</h3><p class="mut">${NATIVE&&BT.st===null?'Checking for a Bluetooth adapter…':'Bluetooth works on the Slate USB image: pair headsets, mice and keyboards here. Pairings are forgotten at shutdown, so devices are paired again each session.'}</p>`;
+   const b=BT.st;
+   if(!b.adapter)return '<h3>Bluetooth</h3><p class="mut">No Bluetooth adapter found on this PC. A USB Bluetooth dongle will work.</p>';
+   const rows=(b.devices||[]).map(d=>`<li><span class="nn">${esc(d.name)}<small style="display:block;color:var(--mut)">${d.connected?'Connected':d.paired?'Paired':'Available'}</small></span>${BT.busy===d.mac?'<span class="mut">Working…</span>':d.connected?`<button data-bd="${d.mac}">Disconnect</button>`:`<button data-bc="${d.mac}">${d.paired?'Connect':'Pair'}</button>`}${d.paired?`<button data-bf="${d.mac}">Forget</button>`:''}</li>`).join('');
+   return `<h3>Bluetooth</h3><div class="row"><div class="seg"><button data-bp="1" class="${b.powered?'on':''}">On</button><button data-bp="0" class="${b.powered?'':'on'}">Off</button></div>${b.powered?`<button data-bs="1"${BT.busy==='scan'?' disabled':''}>${BT.busy==='scan'?'Searching… (10 s)':'Search for devices'}</button>`:''}</div>
+    ${b.powered?(rows?`<ul class="dev">${rows}</ul>`:'<p class="mut">No devices yet. Put your device in pairing mode, then search.</p>'):''}
+    <p class="mut">Pairings are forgotten at shutdown, like everything else in Slate. Keyboards that ask you to type a code can't pair yet.</p>`;
+  },
   session:()=>`<h3>Idle wipe</h3><p class="mut">Erases the session after a period of inactivity, for libraries and shared PCs. A countdown warning comes first.</p>
    <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
    <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
    <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
   about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
- const draw=()=>{c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
+ if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();
+ const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
  w.redraw=draw;
  c.onclick=e=>{
   const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];
@@ -591,6 +649,14 @@ function mkSettings(c,w,tab){
   if((v=g('i'))!=null){S.idle=+v;S.last=Date.now();draw();toast(+v?`Idle wipe set to ${IDLE.find(x=>x[0]==+v)[1]}`:'Idle wipe off');return}
   if(e.target.closest('[data-cp]')){navigator.clipboard?.writeText(JSON.stringify(CONFIG,null,2)).then(()=>toast('config.json copied'),()=>toast('Copy was blocked here; select the text instead'));return}
   if(e.target.closest('[data-p]')){power('end');return}
+  if((v=g('am'))){const cur=v==='input'?AUD.st.input:outVol();setAudio(v,{muted:!cur.muted});return}
+  if((v=g('ad'))){const [kind,id]=v.split(':');setAudio(kind,{defaultId:+id});toast('Switched audio device');return}
+  if((v=g('bp'))!=null){window.slate.bt.power(v==='1').then(st=>{BT.st=st;draw()});return}
+  if(g('bs')){BT.busy='scan';draw();window.slate.bt.scan().then(st=>{BT.busy='';BT.st=st;if(w.tab==='bt')draw()});return}
+  const btDo=(action,mac,done)=>{BT.busy=mac;draw();window.slate.bt.act(action,mac).then(r=>{BT.busy='';toast(r.ok?done:r.err||'That did not work');refreshBt().then(refreshAudio)})};
+  if((v=g('bc'))){btDo('connect',v,'Connected');return}
+  if((v=g('bd'))){btDo('disconnect',v,'Disconnected');return}
+  if((v=g('bf'))){btDo('forget',v,'Device forgotten');return}
   if(g('scan')){scanNet(()=>{if(w.tab==='net')draw()});return}
   if((v=g('nd'))!=null){window.slate.net.disconnect(v).then(r=>{toast(r.ok?'Disconnected':`Couldn't disconnect: ${r.err}`);refreshNet().then(()=>scanNet(()=>{if(w.tab==='net')draw()}))});return}
   if((v=g('nc'))!=null){
@@ -609,21 +675,21 @@ function mkSettings(c,w,tab){
    else done();
   }
  };
- c.oninput=e=>{if(e.target.type==='color'){S.acc=e.target.value;applyTheme()}};
- c.onchange=e=>{if(e.target.type==='color')draw();if(e.target.type==='file'&&e.target.files[0]){if(S.img)URL.revokeObjectURL(S.img);S.img=URL.createObjectURL(e.target.files[0]);applyTheme();draw()}};
+ c.oninput=e=>{if(e.target.type==='color'){S.acc=e.target.value;applyTheme()}if(e.target.dataset.av){const n=e.target.nextElementSibling;if(n)n.textContent=e.target.value+'%'}};
+ c.onchange=e=>{if(e.target.dataset.av){setAudio(e.target.dataset.av,{volume:e.target.value/100,muted:false});return}if(e.target.type==='color')draw();if(e.target.type==='file'&&e.target.files[0]){if(S.img)URL.revokeObjectURL(S.img);S.img=URL.createObjectURL(e.target.files[0]);applyTheme();draw()}};
  draw();
 }
 
 function mem(){
  let tabs=0,tmb=0,apps=0;
  for(const w of S.wins.values()){if(w.app==='browser')for(const t of w.tabs){tabs++;tmb+=t.u===NEWTAB?40:(siteFor(t.u)?.mb||300)}else apps+=14}
- return [{n:'Debian + kernel',mb:170,c:'#64748b'},{n:'cage compositor',mb:30,c:'#94a3b8'},{n:'Slate shell (Electron)',mb:280,c:'var(--acc)'},
+ return [{n:'Debian + kernel',mb:170,c:'#64748b'},{n:'labwc window manager',mb:30,c:'#94a3b8'},{n:'Slate shell (Electron)',mb:280,c:'var(--acc)'},
   {n:`Browser tabs (${tabs})`,mb:tmb,c:'#1240e0'},{n:'Built-in apps',mb:apps,c:'#16a34a'},{n:'RAM disk (your files)',mb:Math.round(totalKB()/1024),c:'#ca8a04'}];
 }
 function memNative(){
  const m=MET,R=Math.round;
  return [{n:'OS and other programs',mb:R(m.other),c:'#64748b'},{n:'Slate shell (Electron)',mb:R(m.shell),c:'var(--acc)'},
-  {n:`Browser tabs (${m.tabCount})`,mb:R(m.tabs),c:'#1240e0'},{n:'RAM disk (your files)',mb:R(totalKB()/1024),c:'#ca8a04'}];
+  {n:`Browser (${m.tabCount} window${m.tabCount==1?'':'s'})`,mb:R(m.tabs),c:'#1240e0'},{n:'RAM disk (your files)',mb:R(totalKB()/1024),c:'#ca8a04'}];
 }
 function mkSystem(c,w){
  w.refresh=()=>{const real=NATIVE&&MET,r=real?memNative():mem(),total=real?MET.total:TOTAL,used=r.reduce((a,b)=>a+b.mb,0);
@@ -642,6 +708,8 @@ function mkSystem(c,w){
 
 /* ---------- window manager ---------- */
 function open(app,arg){
+ if(NATIVE&&app==='browser'){closeMenu();window.slate.browser.open(arg||'');return null}
+ raise();
  const a=APPS[app],id=S.nid++,el=document.createElement('div'),W=$('#wins');
  const dw=W.clientWidth,dh=W.clientHeight,w0=Math.min(a.w,dw-16),h0=Math.min(a.h,dh-16),off=(S.wins.size%6)*28;
  el.className='win';
@@ -668,12 +736,13 @@ function wireWin(w){
  $('.wb',el).onclick=e=>{const a=e.target.closest('button')?.dataset.a;if(a==='min')minimize(w);if(a==='max')toggleMax(w);if(a==='x')close(w)};
 }
 const topWin=()=>[...S.wins.values()].filter(x=>!x.min).sort((a,b)=>b.el.style.zIndex-a.el.style.zIndex)[0];
-function focus(w){w.min=false;w.el.hidden=false;w.el.style.zIndex=++S.z;S.act=w.id;$$('.win').forEach(e=>e.classList.toggle('on',e===w.el));renderTasks()}
+function focus(w){raise();w.min=false;w.el.hidden=false;w.el.style.zIndex=++S.z;S.act=w.id;$$('.win').forEach(e=>e.classList.toggle('on',e===w.el));renderTasks()}
 function minimize(w){w.min=true;w.el.hidden=true;S.act=null;const t=topWin();t?focus(t):renderTasks()}
 function toggleMax(w,f){w.max=f??!w.max;w.el.classList.toggle('max',w.max);$('[data-a=max]',w.el).textContent=w.max?'❐':'□'}
 function close(w){if(w.guard&&w.guard())return;w.dropViews?.();w.el.remove();S.wins.delete(w.id);if(S.act===w.id){S.act=null;const t=topWin();if(t)focus(t)}renderTasks();updateTray();for(const x of S.wins.values())if(x.app==='system')x.refresh()}
-function renderTasks(){$('#tasks').innerHTML=[...S.wins.values()].map(w=>`<button class="tk${S.act===w.id&&!w.min?' on':''}${w.min?' mn':''}" data-id="${w.id}" title="${esc(w.title)}"><span class="mini" style="background:${APPS[w.app].c}">${ic(w.app,13)}</span><span class="tt">${esc(w.title)}</span></button>`).join('')}
-function openUrl(u){const b=[...S.wins.values()].reverse().find(w=>w.app==='browser');if(b){b.newTab(u);focus(b)}else open('browser',u)}
+function renderTasks(){const top=browserOnTop();$('#tasks').innerHTML=[...S.wins.values()].map(w=>`<button class="tk${S.act===w.id&&!w.min&&!top?' on':''}${w.min?' mn':''}" data-id="${w.id}" title="${esc(w.title)}"><span class="mini" style="background:${APPS[w.app].c}">${ic(w.app,13)}</span><span class="tt">${esc(w.title)}</span></button>`).join('')
+ +[...XW.values()].map(x=>`<button class="tk xw${x.id===XFRONT?' on':''}${x.min?' mn':''}" data-x="${x.id}" title="${esc(xwTitle(x.title))}"><span class="mini">${ic('browser',13)}</span><span class="tt">${esc(xwTitle(x.title))}</span></button>`).join('')}
+function openUrl(u){if(NATIVE){closeMenu();window.slate.browser.open(u);return}const b=[...S.wins.values()].reverse().find(w=>w.app==='browser');if(b){b.newTab(u);focus(b)}else open('browser',u)}
 function openApp(app,arg){if(app==='settings'||app==='system'||app==='files'){const ex=[...S.wins.values()].find(w=>w.app===app);if(ex){if(app==='settings'&&arg){ex.tab=arg;ex.redraw()}if(app==='files'&&arg){ex.dir=arg;ex.refresh()}focus(ex);closeMenu();return}}open(app,arg)}
 
 /* ---------- shell chrome ---------- */
@@ -686,7 +755,7 @@ function renderMenu(){
  <h4>Web apps</h4><div class="mg">${sites.map(s=>`<button data-u="${esc(s.u)}"><span class="fav" style="background:${s.c}">${s.n[0]}</span>${s.n}</button>`).join('')}</div>
  <div class="mf"><button data-p="end">End session</button><button data-p="restart">Restart</button><button data-p="shutdown" class="sd">Shut down</button></div>`;
 }
-function openMenu(){$('#menu').hidden=false;$('#startBtn').classList.add('on');$('#startBtn').setAttribute('aria-expanded','true');$('#mq input').value='';$('#mq input').focus()}
+function openMenu(){raise();$('#menu').hidden=false;$('#startBtn').classList.add('on');$('#startBtn').setAttribute('aria-expanded','true');$('#mq input').value='';$('#mq input').focus()}
 function closeMenu(){$('#menu').hidden=true;$('#startBtn').classList.remove('on');$('#startBtn').setAttribute('aria-expanded','false')}
 const clockStr=()=>new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 function updateTray(){
@@ -695,7 +764,7 @@ function updateTray(){
  $('#ramT').textContent=`${(used/1024).toFixed(1)} / ${(total/1024).toFixed(1)} GB`;
  $('#usbT').hidden=!HW.usb;$('#usbT').innerHTML=ic('usb');
  $('#wifiT').innerHTML=ic(S.wifi?'wifi':S.eth?'eth':'nowifi');$('#wifiT').title=S.wifi?`Wi-Fi: ${S.wifi}`:S.eth?'Wired network connected':'Not connected';
- $('#volT').innerHTML=ic(HW.mute?'mute':'vol');
+ $('#volT').innerHTML=ic(outVol().muted?'mute':'vol');
 }
 function tick(){
  const d=new Date();$('#clock b').textContent=clockStr();$('#clock small').textContent=d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});
@@ -709,11 +778,12 @@ function tick(){
  const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,S.idle/2),left=Math.ceil(S.idle-el);
  if(left<=0){$('#idle').hidden=true;closeModal();closeMenu();wipe('end');return}
  const b=$('#idle');
- if(el>=S.idle-warn){b.hidden=false;b.innerHTML=`<b>Still there?</b> This session will be erased in ${left} s. Move the mouse or press a key to keep it.`}else b.hidden=true;
+ if(el>=S.idle-warn){if(b.hidden)raise();b.hidden=false;b.innerHTML=`<b>Still there?</b> This session will be erased in ${left} s. Move the mouse or press a key to keep it.`}else b.hidden=true;
 }
 
 /* ---------- dialogs and the stateless flow ---------- */
 function ask({title,body,btns,onShow}){
+ raise();
  const m=$('#modal');
  m.innerHTML=`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">${esc(title)}</h2><div>${body}</div><div class="df">${btns.map((b,i)=>`<button data-i="${i}" class="${b.cls||''}">${esc(b.t)}</button>`).join('')}</div></div>`;
  m.hidden=false;
@@ -735,6 +805,7 @@ function power(kind){
  if(dirty)risk.push(`<li><b>${pl(dirty,'unsaved document')}</b> in Text Editor</li>`);
  if(S.signed.size)risk.push(NATIVE?`<li><b>Web sessions</b> for ${[...S.signed].map(esc).join(', ')} will be cleared, including any logins</li>`:`<li><b>Signed in</b> to ${[...S.signed].map(esc).join(', ')}. You'll be signed out.</li>`);
  if(tabs)risk.push(`<li><b>${pl(tabs,'open tab')}</b> will close</li>`);
+ if(XW.size)risk.push(`<li><b>${pl(XW.size,'browser window')}</b> will close, with every cookie, login and download history</li>`);
  if(S.wifi&&S.wifi!=='Library-Guest')risk.push(`<li>The Wi-Fi password for ${esc(S.wifi)} will be forgotten</li>`);
  const any=risk.some(r=>!r.startsWith('<li class="ok"'));
  const body=`<p class="warn">${ic('power',18)}<span>Slate keeps nothing. Everything from this session is erased when it ends.</span></p>
@@ -754,7 +825,7 @@ async function wipe(kind){
  o.innerHTML=`<div class="wp"><h2>${kind==='end'?'Ending session':'Erasing session'}</h2><ol>${steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol></div>`;
  for(const li of $$('li',o)){await sleep(kind==='end'?220:430);li.classList.add('done')}
  await sleep(320);
- if(NATIVE){VIEWS.clear();SHOWN.clear();await window.slate.endSession()}
+ if(NATIVE){XW.clear();renderTasks();await window.slate.endSession()}
  $('#wins').innerHTML='';if(S.img)URL.revokeObjectURL(S.img);
  if(NATIVE&&kind!=='end'&&await window.slate.power(kind)){o.className='dark';o.innerHTML='<p>Powering off…</p>';return}
  if(kind==='shutdown'){o.className='dark';o.innerHTML=`<button id="wake">Powered off. Nothing was saved.<small>Click or press any key to boot from the USB stick${NATIVE?'<br>Dev mode: press Q to quit Slate':''}</small></button>`;$('#wake').onclick=boot;$('#wake').focus()}
@@ -763,14 +834,14 @@ async function wipe(kind){
 }
 async function boot(){
  const o=$('#off');o.className='booting';o.hidden=false;
- const lines=['Booting slate.iso from USB','Mounting squashfs, read-only','Creating RAM overlay: tmpfs, 1 GB cap','Reading config.json from the stick','Starting cage, then the Slate shell'];
+ const lines=['Booting slate.iso from USB','Mounting squashfs, read-only','Creating RAM overlay: tmpfs, 1 GB cap','Reading config.json from the stick','Starting labwc and the Slate shell'];
  document.documentElement.style.setProperty('--acc',CONFIG.accent);
  o.innerHTML=`<div class="bt"><div class="logo">${LOGO(48)}<span>slate</span></div><div class="pb"><i></i></div><p id="bl"></p></div>`;
  for(let i=0;i<lines.length;i++){$('#bl').textContent=lines[i];$('.pb i',o).style.width=((i+1)/lines.length*100)+'%';await sleep(360)}
  await sleep(260);o.hidden=true;o.className='';start();
  toast('Welcome to Slate. Everything you do here is erased when the session ends.');
 }
-function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet();checkImageAge()}
+function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet();checkImageAge();refreshAudio()}
 
 /* ---------- events ---------- */
 $('#startBtn').innerHTML=`${LOGO(22)}<span>Slate</span>`;
@@ -785,13 +856,15 @@ $('#menu').onsubmit=e=>{e.preventDefault();const v=$('#mq input').value.trim();i
 $('#icons').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;$$('.di').forEach(x=>x.classList.toggle('sel',x===b));if(e.detail===0||e.pointerType==='touch')openApp(b.dataset.app)});
 $('#icons').addEventListener('dblclick',e=>{const b=e.target.closest('.di');if(b)openApp(b.dataset.app)});
 $('#desk').addEventListener('pointerdown',e=>{if(!e.target.closest('.di,.win'))$$('.di').forEach(x=>x.classList.remove('sel'))});
-$('#tasks').onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;const w=S.wins.get(+b.dataset.id);if(!w)return;S.act===w.id&&!w.min?minimize(w):focus(w)};
+$('#tasks').onclick=e=>{const x=e.target.closest('[data-x]');if(x){const w=XW.get(+x.dataset.x);if(w)window.slate.windows.act(w.id,w.id===XFRONT?'minimize':'activate');return}
+ const b=e.target.closest('[data-id]');if(!b)return;const w=S.wins.get(+b.dataset.id);if(!w)return;S.act===w.id&&!w.min&&!browserOnTop()?minimize(w):focus(w)};
 $('#pwr').onclick=()=>power('shutdown');
 $('#ramT').onclick=()=>openApp('system');
 $('#wifiT').onclick=()=>openApp('settings','net');
 $('#usbT').onclick=()=>openApp('files','USB');
 $('#ageT').onclick=()=>openApp('settings','about');
-$('#volT').onclick=()=>{HW.mute=!HW.mute;updateTray();toast(HW.mute?'Muted':'Sound on')};
+$('#volT').onclick=async()=>{const p=$('#volPop');if(!p.hidden){p.hidden=true;return}raise();await refreshAudio();drawVolPop();p.hidden=false};
+document.addEventListener('pointerdown',e=>{const p=$('#volPop');if(!p.hidden&&!e.target.closest('#volPop,#volT'))p.hidden=true});
 $('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
 document.addEventListener('pointerdown',e=>{if(S)S.last=Date.now();if(!$('#menu').hidden&&!e.target.closest('#menu,#startBtn'))closeMenu()});
 document.addEventListener('pointermove',()=>{if(S)S.last=Date.now()},{passive:true});
@@ -808,22 +881,33 @@ document.addEventListener('keydown',e=>{
 });
 if(NATIVE){
  const sl=window.slate;
- sl.onState((vid,st)=>{const x=VIEWS.get(vid);if(!x)return;
-  Object.assign(x.t,{u:st.url||x.t.u,title:st.title,loading:st.loading,back:st.back,fwd:st.fwd});
-  const site=siteFor(x.t.u);if(site)S.signed.add(site.n);
-  x.w.redrawChrome()});
- sl.onNewTab(u=>{if(S&&!S.busy)openUrl(u)});
- sl.onDlStart(d=>{if(S)toast(`Downloading ${d.name}…`)});
- sl.onDlDone(d=>{if(!S)return;if(!d.ok){toast(`Download failed: ${d.name}`);return}
-  const f=addFile(d.name,d.kb,'Downloads',null);f.url=d.url;f.real=true;filesChanged();toast(`Downloaded ${d.name} (${fmt(d.kb)}) to Downloads, on the RAM disk`)});
+ sl.onWindows((list,front)=>{XW.clear();for(const x of list)XW.set(x.id,x);XFRONT=front;if(S)renderTasks();const t=$('#toast');if(!t.hidden)t.classList.toggle('inbar',browserOnTop())});
+ sl.onDownloads(list=>{if(S)syncDownloads(list)});
+ sl.onToast(m=>{if(S)toast(m)});
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
- sl.onActivity(()=>{if(S)S.last=Date.now()});
- sl.onShortcut((vid,k)=>{const x=VIEWS.get(vid);if(!x)return;const w=x.w;
-  if(k==='t'){w.newTab();focus(w);w.focusAddr()}
-  if(k==='l'){focus(w);w.focusAddr()}
-  if(k==='w'){const i=w.tabOf(vid);if(i>=0)w.closeTab(i)}});
- requestAnimationFrame(syncViews);
+ sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
+ sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});
 }
+// Chromium saves downloads into the session's RAM folder; mirror that folder in Files.
+function syncDownloads(list){
+ const done=list.filter(d=>!d.partial),names=new Set(done.map(d=>d.name));
+ const before=S.files.filter(f=>f.real);
+ S.files=S.files.filter(f=>!f.real||names.has(f.name));
+ for(const d of done){const f=before.find(x=>x.name===d.name);
+  if(f){f.kb=d.kb;continue}
+  const g={id:S.nid++,name:d.name,kb:d.kb,dir:'Downloads',text:null,onUsb:false,url:d.url,real:true};S.files.push(g);
+  toast(`Downloaded ${d.name} (${fmt(d.kb)}) to Downloads, in RAM`)}
+ filesChanged();
+}
+// Volume keys: on the image labwc catches them and slate-ctl has already changed the volume
+// (applied=true); in dev runs they arrive from the Slate window and are applied here.
+if(NATIVE)window.slate.onMediaKey(async(k,applied)=>{if(!S)return;
+ if(applied){await refreshAudio();if(k==='mic-mute'){toast(AUD.st?.input?.muted?'Microphone muted':'Microphone on');return}}
+ else{if(!AUD.st)await refreshAudio();const v=outVol();
+  if(k==='AudioVolumeMute')await setAudio('output',{muted:!v.muted});
+  else await setAudio('output',{volume:Math.max(0,Math.min(1,(v.volume??0)+(k==='AudioVolumeUp'?0.05:-0.05))),muted:false})}
+ if(!$('#volPop').hidden)drawVolPop();
+ toast(outVol().muted?'Muted':`Volume ${Math.round((outVol().volume??0)*100)}%`)});
 setInterval(tick,1000);
 boot();
 }

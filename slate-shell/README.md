@@ -1,72 +1,70 @@
-# Slate shell (v0.3)
+# Slate shell (v0.4)
 
-A stateless desktop. The HTML desktop in `renderer/index.html` is the whole UI; Electron runs it
-fullscreen and gives its Browser app real Chromium tabs. Everything (logins, cookies, downloads,
-settings) lives in a temp folder that is deleted when the session ends. On the live USB image that
-folder is in RAM.
+The Slate desktop: wallpaper, taskbar, start menu and Slate's own apps (Files, Text Editor,
+Calculator, Settings, System), written as one HTML page in `renderer/index.html` and run by Electron.
+Web pages open in real Chromium windows that Slate starts with a profile in a temp folder. On the
+live USB image that folder is in RAM, and End session, Shut down and Restart erase it.
 
 ## Run it
 
-Works on Windows directly, or in WSL (WSLg gives it a window). Needs Node 20 or newer.
+Works on Windows directly, or in WSL (WSLg gives it a window). Needs Node 20 or newer, and Chromium
+or Chrome for the Browser app (`SLATE_BROWSER=/path/to/chrome` if it isn't on the PATH as `chromium`).
 
 ```
 npm install
 npm start          # normal 1366x820 window, good for development
-npm run kiosk      # fullscreen kiosk, like it will run on the USB stick
+npm run kiosk      # fullscreen, like it will run on the USB stick
 ```
 
+Outside the image there's no window manager helper, so browser windows don't show in Slate's taskbar.
 Dev mode simulates shutdown: the "powered off" screen appears. Press any key to "boot" again, or
-**Q** to quit the app. With `SLATE_LIVE=1` set (the live image does this), Shut down and Restart call
-`systemctl poweroff` / `reboot` instead, and F5 / Ctrl+R / Ctrl+Shift+I are blocked.
+**Q** to quit. With `SLATE_LIVE=1` set (the live image does this), Shut down and Restart call
+`systemctl poweroff` / `reboot`, and F5 / Ctrl+R / Ctrl+Shift+I are blocked.
 
 ## How it fits together
 
 | File | Job |
 |---|---|
-| `main.js` | Window, in-memory browser session, one `WebContentsView` per tab, downloads, wipe, power, RAM metrics, config loading |
+| `main.js` | The desktop window, starting Chromium, the window list, keys from labwc, downloads, wipe, power, network, sound, Bluetooth, RAM metrics, config loading |
 | `preload.js` | The `window.slate` bridge, the only thing the desktop can call |
-| `renderer/index.html` | The desktop. Without `window.slate` it runs as the browser-only demo |
+| `renderer/index.html` | The desktop. Without `window.slate` it runs as the browser-only demo with a simulated browser |
 | `config.json` | Boot defaults. On the stick it's read from `/run/live/medium/slate/config.json` (or `SLATE_CONFIG=path`) |
 
-**Native tabs vs HTML windows.** Native views always draw on top of HTML, so every animation frame
-the desktop lines each visible tab's view up with its window's content area. If anything covers that
-area (another window, the start menu, a dialog, a toast) it hides the view and shows a snapshot of it
-in its place until the area is clear again.
+**Desktop and browser windows.** On the image, labwc stacks real windows. The Slate desktop is one
+frameless window covering the screen; a 48 px margin keeps its taskbar visible under maximized
+browser windows. Clicking the desktop or taskbar never brings it forward (so clicking the clock
+doesn't hide your page); Slate raises itself when you open the start menu, one of its apps, a tray
+popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the C helper in
+`slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
+While a browser window is in front, notifications appear inside the taskbar strip.
 
 **Stateless details**
-- Browser session uses a partition without `persist:`, so it lives in memory only. Chromium's profile
-  dir is moved to a temp folder too.
-- End session, Shut down and Restart all run `clearStorageData`, `clearCache`, `clearAuthCache`, close
-  sign-in popups and delete downloads.
-- Downloads go to the temp folder and show up in Files. PDFs and images open in a Browser tab.
-- The user agent drops the `Electron/…` token, because Google blocks sign-in from browsers that
-  advertise Electron.
-- `window.open` popups (Microsoft and Google sign-in) stay real popups so `window.opener` works.
-  `target=_blank` links open as Slate tabs.
-- Ctrl+T, Ctrl+W and Ctrl+L work inside web pages.
-- The System app and the tray show live RAM: OS, shell, browser tabs, RAM disk.
+- Chromium runs with `--user-data-dir` in the session's temp folder. Its first-run preferences point
+  downloads at the session's `Downloads` folder, which Files mirrors.
+- End session, Shut down and Restart stop every Chromium process of that profile, delete the profile
+  and the downloads, then reset the desktop.
+- If the shell crashes and restarts, it closes any browser left from the old session and deletes its
+  files before starting.
+- Chromium is started without Electron's `CHROME_DESKTOP` variable; otherwise its windows report
+  Slate's own app id and vanish from the taskbar.
+- Managed policies on the image (`/etc/chromium/policies/managed/slate.json`) turn off browser
+  sign-in, sync, password saving, autofill, extensions and extra profiles.
 
-## Tested here (headless Linux, Electron 45.7.0)
+## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
 
-Loaded a real page in a tab, downloaded a file into Downloads, opened a `target=_blank` link as a new
-tab, covered the tab with the start menu, then ran Shut down: 0 views and 0 cookies remained, with no
-console errors.
+Real pointer clicks through labwc: opening the browser, clicking an empty part of the taskbar and the
+clock (browser stays in front, notification shows in the taskbar), the start menu and the System app
+(desktop comes forward), taskbar buttons switching and minimizing the browser, a download landing in
+Files, the power key over the browser (desktop comes forward with the erase warning listing the
+download and the browser window), End session (no browser processes, profile and downloads gone),
+and recovery after killing the shell.
 
-## Not yet tested / still simulated
+## Tested on real hardware (v0.4)
 
-- **Gmail and Office 365 sign-in on real hardware.** This is the first thing to try. If Google still
-  refuses, the next fix is spoofing `Sec-CH-UA` client hints too.
-- **Power key and idle time under `cage` (Wayland).** Both depend on how cage passes `XF86PowerOff` and
-  on `powerMonitor.getSystemIdleTime()`. Idle wipe fails safe: if the OS reports 0, it never wipes
-  while someone is typing in a page.
-- **Popups under cage.** cage shows one toplevel at a time, so a sign-in popup should take over the
-  screen and then close back to Slate. This needs checking.
-- **The snapshot shown behind menus** rendered blank in the headless (no-GPU) test. Check it on real
-  hardware.
-- **Still simulated:** USB drive copy (next: udisks2), the Wi-Fi panel (next: NetworkManager over
-  D-Bus) and volume.
+Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth.
 
-## Next: step 3, the bootable image
+## Not yet tested
 
-Debian 13 + `live-build`: auto-login, start `cage -- slate-shell` with `SLATE_LIVE=1`, logind set to
-`HandlePowerKey=ignore`, `firmware-nonfree`, and `config.json` on the stick's partition.
+- Microsoft sign-in and screen sharing in Chromium.
+- Idle time under labwc: if the OS reports 0, idle wipe fails safe and never wipes.
+- Still simulated: copying files to a USB drive (next: udisks2).

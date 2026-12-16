@@ -1,0 +1,101 @@
+<?xml version="1.0"?>
+<!--
+  labwc settings for the Slate session (started by /usr/local/bin/slate-session).
+  The Slate desktop is one full-screen window (app_id "slate-shell") that holds the
+  wallpaper, the taskbar and Slate's own apps. Web pages open in real Chromium windows.
+  The 48 px margin keeps the taskbar visible under maximized browser windows.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+  </core>
+
+  <placement><policy>center</policy></placement>
+
+  <margin bottom="48" />
+
+  <focus>
+    <followMouse>no</followMouse>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <theme>
+    <name></name>
+    <cornerRadius>8</cornerRadius>
+    <titlebar><layout>:iconify,max,close</layout></titlebar>
+    <font place="ActiveWindow"><name>sans</name><size>10</size><weight>bold</weight></font>
+    <font place="InactiveWindow"><name>sans</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>sans</name><size>11</size></font>
+  </theme>
+
+  <windowSwitcher show="yes" preview="yes" outlines="yes" />
+
+  <!-- Only these keys. No terminal, no window menu, no way out of the session. -->
+  <keyboard>
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
+    <keybind key="A-F4">
+      <action name="If">
+        <query identifier="slate-shell" />
+        <then></then>
+        <else><action name="Close" /></else>
+      </action>
+    </keybind>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/local/bin/slate-ctl menu" /></keybind>
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="/usr/local/bin/slate-ctl vol-up" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="/usr/local/bin/slate-ctl vol-down" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="/usr/local/bin/slate-ctl vol-mute" /></keybind>
+    <keybind key="XF86AudioMicMute"><action name="Execute" command="/usr/local/bin/slate-ctl mic-mute" /></keybind>
+    <keybind key="XF86PowerOff"><action name="Execute" command="/usr/local/bin/slate-ctl power" /></keybind>
+  </keyboard>
+
+  <!-- Written out in full (no <default />) so there is no desktop menu and no window menu. -->
+  <mouse>
+    <context name="Frame">
+      <mousebind button="A-Left" action="Press"><action name="Focus" /><action name="Raise" /></mousebind>
+      <mousebind button="A-Left" action="Drag"><action name="Move" /></mousebind>
+    </context>
+    <context name="Top"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="Bottom"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="Left"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="Right"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="TLCorner"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="TRCorner"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="BLCorner"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="BRCorner"><mousebind button="Left" action="Drag"><action name="Resize" /></mousebind></context>
+    <context name="TitleBar">
+      <mousebind button="Left" action="Press"><action name="Focus" /><action name="Raise" /></mousebind>
+    </context>
+    <context name="Title">
+      <mousebind button="Left" action="Drag"><action name="Move" /></mousebind>
+      <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind>
+    </context>
+    <context name="Iconify"><mousebind button="Left" action="Click"><action name="Iconify" /></mousebind></context>
+    <context name="Maximize"><mousebind button="Left" action="Click"><action name="ToggleMaximize" /></mousebind></context>
+    <context name="Close"><mousebind button="Left" action="Click"><action name="Close" /></mousebind></context>
+    <!-- Clicking a window focuses it. Browser windows also come to the front; the Slate
+         desktop doesn't, so clicking the taskbar never hides the page you're on.
+         Slate raises itself (via slate-toplevels) when you open the start menu or one of its apps. -->
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus" />
+        <action name="If"><query identifier="slate-shell" /><then></then><else><action name="Raise" /></else></action>
+      </mousebind>
+      <mousebind button="Middle" action="Press"><action name="Focus" /></mousebind>
+      <mousebind button="Right" action="Press">
+        <action name="Focus" />
+        <action name="If"><query identifier="slate-shell" /><then></then><else><action name="Raise" /></else></action>
+      </mousebind>
+    </context>
+  </mouse>
+
+  <windowRules>
+    <!-- The desktop: no frame, top-left corner, never in Alt+Tab. ignoreFocusRequest stops
+         Electron from pulling itself in front when clicked; Slate raises itself on purpose
+         through slate-toplevels instead. -->
+    <windowRule identifier="slate-shell" serverDecoration="no" skipWindowSwitcher="yes" fixedPosition="yes" ignoreFocusRequest="yes">
+      <action name="MoveTo" x="0" y="0" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

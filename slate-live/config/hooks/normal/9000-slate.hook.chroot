@@ -2,14 +2,14 @@
 # Runs inside the image during the build.
 set -e
 
-chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop
+chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop /usr/local/bin/slate-ctl /opt/slate/bin/slate-toplevels
 
 # The live user. Created here instead of by live-config, whose user-setup step depends on a
 # package that --apt-recommends false leaves out (the first boot failed with no "slate" user).
 if ! id slate >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash slate
 fi
-for g in audio video render input netdev plugdev; do
+for g in audio video render input netdev plugdev bluetooth; do
   if getent group "$g" >/dev/null; then usermod -aG "$g" slate; fi
 done
 install -o slate -g slate -m 644 /etc/skel/.bash_profile /home/slate/.bash_profile

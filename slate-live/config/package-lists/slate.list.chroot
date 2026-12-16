@@ -9,9 +9,14 @@ polkitd
 locales
 ca-certificates
 
-# Session: cage is a Wayland kiosk compositor that runs one app fullscreen
-cage
+# Session: labwc is a small stacking Wayland window manager. The Slate shell is the
+# desktop; web pages open in real Chromium windows (Google sign-in refuses Electron).
+labwc
 xwayland
+chromium
+# Screen sharing in the browser (Teams, Meet, Zoom web) goes through this portal
+xdg-desktop-portal
+xdg-desktop-portal-wlr
 libgl1-mesa-dri
 libegl1
 libgbm1
@@ -39,10 +44,14 @@ wpasupplicant
 # Firewall: default-deny inbound (etc/nftables.conf)
 nftables
 
-# Sound
+# Sound (wpctl and pw-dump drive Settings > Sound)
 pipewire
 pipewire-pulse
 wireplumber
+
+# Bluetooth: bluetoothctl drives Settings > Bluetooth; libspa-0.2-bluetooth lets PipeWire play to headsets
+bluez
+libspa-0.2-bluetooth
 
 # USB drives (for "Copy to USB")
 udisks2

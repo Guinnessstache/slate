@@ -139,12 +139,12 @@ nav.top .btn{min-height:38px;padding:0 14px;font-size:14px}
     <div><small>1</small><b>USB stick</b><span>GRUB starts. Works with UEFI, legacy BIOS and Secure Boot.</span></div>
     <div><small>2</small><b>live-boot</b><span>A read-only system image, with a RAM layer on top for all changes.</span></div>
     <div><small>3</small><b>Auto-login</b><span>A locked-down user with no admin rights and no other consoles.</span></div>
-    <div><small>4</small><b>cage</b><span>A Wayland kiosk compositor that runs one app fullscreen.</span></div>
-    <div class="hl"><small>5</small><b>Slate desktop</b><span>The HTML desktop in Electron. Each browser tab is a real Chromium view.</span></div>
+    <div><small>4</small><b>labwc</b><span>A small Wayland window manager with no menus, no terminal and only a few keys.</span></div>
+    <div class="hl"><small>5</small><b>Slate desktop</b><span>The HTML desktop in Electron. Web pages open in real Chromium windows, with a profile in RAM.</span></div>
   </div>
   <h3 style="margin-bottom:16px">Where the memory goes</h3>
   <div class="ram">
-    <div class="r"><span>Debian + kernel + cage</span><div class="bar"><i style="width:10%;background:#64748b"></i></div><b>~200 MB</b></div>
+    <div class="r"><span>Debian + kernel + labwc</span><div class="bar"><i style="width:10%;background:#64748b"></i></div><b>~200 MB</b></div>
     <div class="r"><span>Slate desktop (Electron)</span><div class="bar"><i style="width:14%;background:var(--acc)"></i></div><b>~280 MB</b></div>
     <div class="r"><span>Gmail tab</span><div class="bar"><i style="width:22.5%;background:#1240e0"></i></div><b>~450 MB</b></div>
     <div class="r"><span>Office 365 tab</span><div class="bar"><i style="width:35%;background:#1240e0"></i></div><b>~700 MB</b></div>
@@ -207,11 +207,11 @@ npm start</pre></div>
 </style>
 <section id="status"><div class="wrap">
   <h2>Where it's at</h2>
-  <p class="lead">Slate is an early prototype (v0.3). Here's what works, what's partly done and what's next.</p>
+  <p class="lead">Slate is an early prototype (v0.4). Here's what works, what's partly done and what's next.</p>
   <div class="status">
-    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real browser tabs, popups and downloads</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Real Wi-Fi panel, tested on hardware</li><li>Monthly rebuilds, checksums and signed releases</li><li>"Image is N days old" warning</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li></ul></div>
-    <div class="card wip"><h3>Simulated for now</h3><ul><li>Copy to USB (udisks2 is in the image)</li><li>Volume control</li></ul></div>
-    <div class="card todo"><h3>Still to test</h3><ul><li>Gmail and Office 365 sign-in on real hardware</li><li>Power button and idle time under cage</li><li>A wide range of PCs and graphics cards</li></ul></div>
+    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real Chromium browser windows, listed in the taskbar</li><li>Downloads into RAM, shown in Files</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Real Wi-Fi panel, tested on hardware</li><li>Monthly rebuilds, checksums and signed releases</li><li>"Image is N days old" warning</li><li>Sound settings: volume, output and mic picker, media keys (tested on hardware)</li><li>Bluetooth pairing, tested on hardware</li><li>Google sign-in, tested on hardware</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li><li>Camera and mic in Teams (v0.3, on hardware)</li></ul></div>
+    <div class="card wip"><h3>Simulated for now</h3><ul><li>Copy to USB (udisks2 is in the image)</li></ul></div>
+    <div class="card todo"><h3>Still to test</h3><ul><li>Screen sharing in Teams and Meet</li><li>Power button and idle time under labwc</li><li>A wide range of PCs and graphics cards</li></ul></div>
   </div>
 </div></section>
 
@@ -232,7 +232,7 @@ npm start</pre></div>
     <details><summary>Is it a VDI client?</summary><p>Not exactly. It's a thin client for the web. Anything with a browser front end, including Azure Virtual Desktop's web client and other HTML5 remote desktops, works in it.</p></details>
     <details><summary>Does it work with Secure Boot?</summary><p>It's built to. The image uses Debian's signed boot chain. If a PC refuses to boot it, turning Secure Boot off in the firmware settings is the workaround.</p></details>
     <details><summary>How is this different from ChromeOS Flex?</summary><p>ChromeOS Flex is a full, installed operating system tied to Google accounts. Slate is tiny, runs live from USB, keeps nothing, needs no account, and every part of it is open and editable.</p></details>
-    <details><summary>What does the online demo do?</summary><p>It's the same desktop running in your browser, so you can click around. Websites can't load inside it, because Gmail and Office block that, and the downloads and sign-ins there are simulated. On the real USB, every tab is a full browser.</p></details>
+    <details><summary>What does the online demo do?</summary><p>It's the same desktop running in your browser, so you can click around. Websites can't load inside it, because Gmail and Office block that, and the downloads and sign-ins there are simulated. On the real USB, web pages open in a full Chromium browser.</p></details>
   </div>
 </div></section>
 

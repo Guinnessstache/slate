@@ -8,4 +8,4 @@ docker run --rm --privileged \
   -v "$ROOT":/work -w /work/slate-live \
   -e SLATE_VERSION -e SLATE_COMMIT \
   debian:trixie \
-  bash -c 'apt-get update && apt-get install -y --no-install-recommends live-build wget unzip ca-certificates && bash ./build.sh'
+  bash -c 'apt-get update && apt-get install -y --no-install-recommends live-build wget unzip ca-certificates gcc libc6-dev libwayland-dev libwayland-bin && bash ./build.sh'

@@ -5,16 +5,18 @@ const on = (ch, fn) => ipcRenderer.on(ch, (_e, ...a) => fn(...a));
 contextBridge.exposeInMainWorld('slate', {
   env: ipcRenderer.sendSync('env:get'),
   config: ipcRenderer.sendSync('config:get'),
-  // browser tabs
-  create: (id, url) => ipcRenderer.invoke('view:create', id, url),
-  go: (id, url) => ipcRenderer.send('view:go', id, url),
-  cmd: (id, c) => ipcRenderer.send('view:cmd', id, c),
-  bounds: (id, r) => ipcRenderer.send('view:bounds', id, r),
-  hide: (id) => ipcRenderer.invoke('view:hide', id),
-  destroy: (id) => ipcRenderer.send('view:destroy', id),
+  // the browser: real Chromium windows with a profile in RAM
+  browser: { open: (url) => ipcRenderer.send('browser:open', url || '') },
+  // other windows (browser windows) as the window manager reports them
+  windows: {
+    list: () => ipcRenderer.invoke('win:list'),
+    act: (id, action) => ipcRenderer.send('win:act', id, action),   // activate | minimize | close
+    raiseSelf: () => ipcRenderer.send('win:raise-self'),
+  },
   // session + power
   endSession: () => ipcRenderer.invoke('session:end'),
   power: (kind) => ipcRenderer.invoke('power', kind),
+  downloads: () => ipcRenderer.invoke('dl:list'),
   deleteDownload: (name) => ipcRenderer.send('dl:delete', name),
   // network (NetworkManager on the Slate image; reports available:false elsewhere)
   net: {
@@ -23,15 +25,25 @@ contextBridge.exposeInMainWorld('slate', {
     connect: (ssid, password) => ipcRenderer.invoke('net:connect', ssid, password),
     disconnect: (device) => ipcRenderer.invoke('net:disconnect', device),
   },
+  // sound (PipeWire) and Bluetooth (BlueZ): available:false outside the Slate image
+  audio: {
+    state: () => ipcRenderer.invoke('audio:state'),
+    set: (kind, change) => ipcRenderer.invoke('audio:set', kind, change),
+  },
+  bt: {
+    state: () => ipcRenderer.invoke('bt:state'),
+    scan: () => ipcRenderer.invoke('bt:scan'),
+    power: (on) => ipcRenderer.invoke('bt:power', on),
+    act: (action, mac) => ipcRenderer.invoke('bt:act', action, mac),
+  },
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),
   // events
-  onState: (f) => on('view:state', f),
-  onNewTab: (f) => on('tab:new', f),
-  onDlStart: (f) => on('dl:start', f),
-  onDlDone: (f) => on('dl:done', f),
+  onWindows: (f) => on('wins', f),
+  onDownloads: (f) => on('dl:list', f),
+  onToast: (f) => on('toast', f),
   onPowerKey: (f) => on('power:key', f),
-  onActivity: (f) => on('activity', f),
-  onShortcut: (f) => on('shortcut', f),
+  onMenuKey: (f) => on('menu:key', f),
+  onMediaKey: (f) => on('media-key', f),    // (key, alreadyApplied)
 });

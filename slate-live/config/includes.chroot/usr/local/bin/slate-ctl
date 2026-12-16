@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run by labwc keybinds (see /etc/slate/labwc/rc.xml). The compositor sees these keys
+# whichever window has focus, so volume and power work over a browser window too.
+# Volume changes happen here; then the Slate shell is told, so it can show a toast or dialog.
+fifo="${XDG_RUNTIME_DIR:-/tmp}/slate-ctl"
+sink=@DEFAULT_AUDIO_SINK@
+case "$1" in
+  vol-up)   wpctl set-mute "$sink" 0; wpctl set-volume -l 1.0 "$sink" 5%+ ;;
+  vol-down) wpctl set-volume "$sink" 5%- ;;
+  vol-mute) wpctl set-mute "$sink" toggle ;;
+  mic-mute) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle ;;
+  power|menu) ;;
+  *) echo "usage: slate-ctl vol-up|vol-down|vol-mute|mic-mute|power|menu" >&2; exit 2 ;;
+esac
+# Never hang if the shell is restarting: give up after 2 seconds.
+[ -p "$fifo" ] && timeout 2 sh -c 'printf "%s\n" "$1" > "$2"' _ "$1" "$fifo"
+exit 0

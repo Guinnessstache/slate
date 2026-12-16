@@ -14,9 +14,10 @@ esac
 grep -q 'ID=debian' /etc/os-release || echo "Warning: not Debian. live-build from other distros may not build trixie cleanly."
 
 # 1. Tools
-if ! command -v lb >/dev/null || ! command -v wget >/dev/null || ! command -v unzip >/dev/null; then
+if ! command -v lb >/dev/null || ! command -v wget >/dev/null || ! command -v unzip >/dev/null \
+   || ! command -v gcc >/dev/null || ! command -v wayland-scanner >/dev/null || [ ! -f /usr/include/wayland-client.h ]; then
   apt-get update
-  apt-get install -y --no-install-recommends live-build wget unzip ca-certificates
+  apt-get install -y --no-install-recommends live-build wget unzip ca-certificates gcc libc6-dev libwayland-dev libwayland-bin
 fi
 
 # 2. Electron for Linux x64: the official release zip, checked against Electron's published SHA-256 sums
@@ -43,6 +44,10 @@ rm -rf "$OPT"
 mkdir -p "$OPT/app"
 cp -r "$SHELL_SRC/main.js" "$SHELL_SRC/preload.js" "$SHELL_SRC/package.json" "$SHELL_SRC/renderer" "$OPT/app/"
 cp -a "$DIST" "$OPT/electron"
+
+# The window-list helper the taskbar uses (helper/slate-toplevels.c)
+mkdir -p "$OPT/bin"
+bash "$HERE/helper/build-helper.sh" "$OPT/bin/slate-toplevels"
 
 # Build stamp: Slate shows it in Settings > About and warns when the image gets old.
 APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$SHELL_SRC/package.json" | head -1)

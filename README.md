@@ -54,19 +54,24 @@ gh attestation verify slate.iso --repo Guinnessstache/slate    # proves GitHub b
 
 ```
 USB → GRUB → live-boot (read-only squashfs + RAM overlay)
-    → auto-login → cage (Wayland kiosk) → Electron → Slate desktop
+    → auto-login → labwc (window manager)
+        ├─ Electron → Slate desktop: wallpaper, taskbar, Files, Text Editor, Settings
+        └─ Chromium windows for the web, started by Slate with a profile in RAM
 ```
 
-- Browser tabs are native `WebContentsView`s that the HTML desktop lines up with its windows every frame.
-- The browser session uses an in-memory partition; End session, Shut down and Restart wipe it.
+- Web pages open in real Chromium, so Google and Microsoft sign-in, camera, mic and screen sharing
+  work as they do in Chrome. The taskbar lists browser windows next to Slate's own.
+- The browser profile and downloads live in RAM; End session, Shut down and Restart close the browser
+  and erase them.
 - The power key goes to Slate's warning dialog. Holding it still forces power-off.
 - The live user has no root access. A polkit rule allows only power, Wi-Fi and USB mounting.
 - Defaults (wallpaper, accent, idle wipe, pinned sites) come from `config.json` on the stick.
 
 ## Status
 
-Early prototype (v0.3). Boots on real hardware. Working: the desktop, native browser tabs, downloads, wipe on shutdown,
-live RAM stats, a real Wi-Fi panel (NetworkManager, tested on hardware) and a default-deny firewall. Still simulated: copy to USB and volume. See each folder's README for what has
+Early prototype (v0.4), tested on real hardware: Google sign-in in Chromium, sound settings, Bluetooth
+pairing, Wi-Fi, the firewall, and camera and mic in Teams. Not tested yet: screen sharing. Still
+simulated: copy to USB. See each folder's README for what has
 been tested and what hasn't.
 
 ## License

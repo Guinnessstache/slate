@@ -1,22 +1,26 @@
 // Slate shell — Electron main process.
-// The HTML desktop (renderer/index.html) is the whole UI. Browser tabs are native
-// WebContentsViews that the desktop positions under its own window frames.
-const { app, BrowserWindow, WebContentsView, ipcMain, session, powerMonitor } = require('electron');
+// The HTML desktop (renderer/index.html) is the desktop: wallpaper, taskbar, start menu and
+// Slate's own apps (Files, Text Editor, Settings…). Web pages open in real Chromium windows,
+// which the labwc window manager stacks above the desktop. slate-toplevels reports those
+// windows so the taskbar can list, switch and minimize them.
+const { app, BrowserWindow, ipcMain, powerMonitor, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFile } = require('child_process');
-const { pathToFileURL, fileURLToPath } = require('url');
+const net = require('net');
+const { execFile, execFileSync, spawn } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const LIVE = process.env.SLATE_LIVE === '1';             // set by the live image's session script
 const KIOSK = LIVE || process.argv.includes('--kiosk');
 
-// Stateless: Chromium's whole profile lives in a throwaway temp folder.
-// On the live USB, /tmp is RAM (tmpfs), so nothing ever reaches a disk.
+// Stateless: the shell, the browser profile and downloads all live in one throwaway temp
+// folder. On the live USB, /tmp is RAM (tmpfs), so nothing ever reaches a disk.
 const RUN = fs.mkdtempSync(path.join(os.tmpdir(), 'slate-'));
-app.setPath('userData', path.join(RUN, 'profile'));
-app.setPath('sessionData', path.join(RUN, 'session'));
+app.setPath('userData', path.join(RUN, 'shell'));
+app.setPath('sessionData', path.join(RUN, 'shell-session'));
 const DL = path.join(RUN, 'Downloads');
+const BPROFILE = path.join(RUN, 'browser');
 fs.mkdirSync(DL, { recursive: true });
 
 function loadConfig() {
@@ -32,135 +36,218 @@ function loadConfig() {
 }
 const CONFIG = loadConfig();
 
-let win = null;
-let web = null;                // the in-memory session every browser tab shares
-const views = new Map();       // tab id -> WebContentsView
+const BROWSER = process.env.SLATE_BROWSER || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium');
+const TOPLEVELS = process.env.SLATE_TOPLEVELS
+  || [path.join(__dirname, '..', 'bin', 'slate-toplevels'), '/opt/slate/bin/slate-toplevels'].find((p) => fs.existsSync(p));
 
+let win = null;
 const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
 const fromShell = (e) => win && e.sender === win.webContents;   // ignore IPC from anything else
-const allowedUrl = (u) => {
-  if (/^https?:\/\//i.test(u)) return true;
-  if (/^file:/i.test(u)) { try { return fileURLToPath(u).startsWith(DL); } catch (_) { return false; } }
-  return false;
-};
-// Google refuses sign-in from browsers that announce themselves as Electron.
-const cleanUA = (ua) => ua.replace(/\s(Electron|slate-shell)\/\S+/g, '');
+const webUrl = (u) => /^https?:\/\//i.test(String(u));
+const downloadUrl = (u) => String(u).startsWith(pathToFileURL(DL).href + '/');
 
 function createWindow() {
-  web = session.fromPartition('slate-web');             // no "persist:" prefix = memory only
-  web.setUserAgent(cleanUA(web.getUserAgent()));
-  web.setPermissionRequestHandler((_wc, perm, cb) =>
-    cb(['notifications', 'clipboard-sanitized-write', 'fullscreen', 'media', 'pointerLock'].includes(perm)));
-
-  web.on('will-download', (_e, item) => {
-    const name = item.getFilename().replace(/[\\/]/g, '_');
-    const ext = path.extname(name), base = path.basename(name, ext);
-    let p = path.join(DL, name), i = 2;
-    while (fs.existsSync(p)) p = path.join(DL, `${base} (${i++})${ext}`);
-    item.setSavePath(p);
-    send('dl:start', { name: path.basename(p) });
-    item.once('done', (_ev, state) => send('dl:done', {
-      name: path.basename(p), url: pathToFileURL(p).href,
-      kb: Math.max(1, Math.ceil(item.getReceivedBytes() / 1024)), ok: state === 'completed',
-    }));
-  });
-
+  // On the image the desktop covers the whole screen, taskbar strip included; labwc keeps
+  // that 48 px strip free of maximized browser windows (rc.xml <margin>).
+  const full = screen.getPrimaryDisplay().size;
   win = new BrowserWindow({
-    width: 1366, height: 820, kiosk: KIOSK, fullscreen: KIOSK, autoHideMenuBar: true,
-    backgroundColor: '#000000', title: 'Slate',
+    width: LIVE ? full.width : 1366, height: LIVE ? full.height : 820,
+    frame: !LIVE, fullscreen: KIOSK && !LIVE, resizable: !LIVE, movable: !LIVE,
+    minimizable: !LIVE, maximizable: !LIVE, closable: !LIVE,
+    autoHideMenuBar: true, backgroundColor: '#000000', title: 'Slate',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (LIVE) screen.on('display-metrics-changed', () => { const s = screen.getPrimaryDisplay().size; win?.setSize(s.width, s.height); });
 
-  // The shell page never navigates away; links it opens become Slate tabs.
+  // The shell page never navigates away; web links it opens go to the browser.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => { if (allowedUrl(url)) send('tab:new', url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (webUrl(url)) openBrowser(url); return { action: 'deny' }; });
 
   win.webContents.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown') return;
     if (LIVE && (i.key === 'F5' || ((i.control || i.meta) && /^[rR]$/.test(i.key)) || (i.control && i.shift && /^[iI]$/.test(i.key)))) e.preventDefault();
-    // With logind's HandlePowerKey=ignore, the power key arrives here as a key event.
+    // On the image labwc takes these keys first (slate-ctl); this is for dev runs.
     if (i.key === 'PowerOff' || i.key === 'Power' || i.code === 'Power') { e.preventDefault(); send('power:key'); }
+    if (/^AudioVolume(Up|Down|Mute)$/.test(i.key)) { e.preventDefault(); send('media-key', i.key, false); }
   });
   win.on('closed', () => { win = null; });
 }
 
-/* ---------- browser tabs ---------- */
-function destroyView(id) {
-  const v = views.get(id);
-  if (!v) return;
-  views.delete(id);
-  try { win?.contentView.removeChildView(v); } catch (_) {}
-  try { v.webContents.close(); } catch (_) {}
+/* ---------- the browser: real Chromium, profile in RAM ---------- */
+function seedBrowserProfile() {
+  const def = path.join(BPROFILE, 'Default');
+  if (fs.existsSync(path.join(def, 'Preferences'))) return;
+  fs.mkdirSync(def, { recursive: true });
+  fs.writeFileSync(path.join(BPROFILE, 'First Run'), '');
+  fs.writeFileSync(path.join(def, 'Preferences'), JSON.stringify({
+    download: { default_directory: DL, prompt_for_download: false, directory_upgrade: true },
+    savefile: { default_directory: DL },
+    browser: { has_seen_welcome_page: true },
+  }));
+}
+function openBrowser(url) {
+  if (url && !webUrl(url) && !downloadUrl(url)) return false;
+  seedBrowserProfile();
+  const args = [`--user-data-dir=${BPROFILE}`, '--no-first-run', '--no-default-browser-check',
+    '--password-store=basic', '--start-maximized', '--disable-session-crashed-bubble'];
+  if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) args.push('--ozone-platform=wayland');
+  if (!LIVE && process.getuid && process.getuid() === 0) args.push('--no-sandbox');   // dev containers only
+  args.push(url || '--new-window');
+  // Chromium names its windows after CHROME_DESKTOP, which Electron sets for itself; without
+  // this the browser would report the app id "slate-shell" and look like part of the desktop.
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k === 'CHROME_DESKTOP' || k.startsWith('ELECTRON_') || k === 'GOOGLE_API_KEY') delete env[k];
+  // Chromium keeps one process per profile: later calls hand the URL over and exit.
+  const p = spawn(BROWSER, args, { stdio: 'ignore', env });
+  p.on('error', (err) => send('toast', `Couldn't start the browser: ${err.message}`));
+  return true;
+}
+function browserPids() {
+  if (process.platform !== 'linux') return [];
+  // Chromium rewrites its process title, so arguments may be split by spaces instead of NULs.
+  const mark = `--user-data-dir=${BPROFILE}`, pids = [];
+  for (const d of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(d) || +d === process.pid) continue;
+    try { if (fs.readFileSync(`/proc/${d}/cmdline`, 'utf8').split(/[\0 ]/).includes(mark)) pids.push(+d); } catch (_) {}
+  }
+  return pids;
+}
+async function closeBrowser() {
+  const kill = (sig) => { for (const pid of browserPids()) { try { process.kill(pid, sig); } catch (_) {} } };
+  kill('SIGTERM');
+  for (let i = 0; i < 20 && browserPids().length; i++) await new Promise((r) => setTimeout(r, 100));
+  kill('SIGKILL');
+}
+ipcMain.on('browser:open', (e, url) => { if (fromShell(e)) openBrowser(url ? String(url) : ''); });
+
+/* ---------- the window list (labwc via slate-toplevels) ---------- */
+// The protocol reports focus but not stacking, so Slate keeps its own front-to-back order:
+// a browser window that appears or gets focus comes to the front (clicks raise browser
+// windows), a minimized one goes to the back, and the desktop only moves up when Slate
+// raises it itself. Clicking the desktop focuses it without raising (rc.xml).
+const wins = new Map();                                  // id -> {id, app, title, act, min, max}
+const isSelf = (w) => w.app === 'slate-shell';
+let order = [];                                          // ids, front first
+const toFront = (id) => { order = [id, ...order.filter((x) => x !== id)]; };
+const toBack = (id) => { order = [...order.filter((x) => x !== id), id]; };
+function frontWindow() {                                 // null = the Slate desktop is in front
+  for (const id of order) {
+    const w = wins.get(id);
+    if (!w || w.min) continue;
+    return isSelf(w) ? null : id;
+  }
+  return null;
+}
+let tl = null, tlTimer = null;
+function pushWins() {
+  if (tlTimer) return;
+  tlTimer = setTimeout(() => {
+    tlTimer = null;
+    send('wins', [...wins.values()].filter((w) => !isSelf(w))
+      .map(({ id, app: a, title, min, max }) => ({ id, app: a, title, min: !!min, max: !!max })), frontWindow());
+  }, 40);
+}
+function onWin(m) {
+  const old = wins.get(m.id);
+  wins.set(m.id, m);
+  if (!old) { if (isSelf(m)) order.push(m.id); else toFront(m.id); }
+  else if (m.min && !old.min) toBack(m.id);
+  else if (!isSelf(m) && m.act && (!old.act || old.min)) toFront(m.id);
+}
+function startToplevels() {
+  if (!TOPLEVELS || process.platform !== 'linux' || !process.env.WAYLAND_DISPLAY) return;
+  const p = spawn(TOPLEVELS, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  tl = p;
+  let buf = '';
+  p.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(line); } catch (_) { continue; }
+      if (m.ev === 'win') onWin(m);
+      else if (m.ev === 'gone') { wins.delete(m.id); order = order.filter((x) => x !== m.id); }
+      pushWins();
+    }
+  });
+  p.on('error', () => {});
+  p.on('exit', () => { if (tl === p) tl = null; wins.clear(); order = []; pushWins(); if (win) setTimeout(startToplevels, 2000); });
+}
+const tlSend = (cmd) => { if (tl && tl.stdin.writable) tl.stdin.write(cmd + '\n'); };
+function raiseSelf() {
+  for (const w of wins.values()) if (isSelf(w)) { tlSend(`activate ${w.id}`); toFront(w.id); }
+  pushWins();
+}
+ipcMain.on('win:act', (e, id, action) => {
+  const w = fromShell(e) && wins.get(Number(id));
+  if (!w || isSelf(w) || !['activate', 'minimize', 'close'].includes(action)) return;
+  tlSend(`${action} ${w.id}`);
+  if (action === 'activate') { toFront(w.id); pushWins(); }
+});
+ipcMain.on('win:raise-self', (e) => { if (fromShell(e)) raiseSelf(); });
+ipcMain.handle('win:list', (e) => (fromShell(e)
+  ? { list: [...wins.values()].filter((w) => !isSelf(w)), front: frontWindow() } : { list: [], front: null }));
+
+/* ---------- keys labwc catches anywhere (slate-ctl writes them to a FIFO) ---------- */
+function startControl() {
+  const dir = process.env.XDG_RUNTIME_DIR;
+  if (process.platform !== 'linux' || !dir) return;
+  const fifo = path.join(dir, 'slate-ctl');
+  try {
+    fs.rmSync(fifo, { force: true });
+    execFileSync('mkfifo', ['-m', '600', fifo]);
+    // Opened read-write so it never sees end-of-file between writers.
+    const fd = fs.openSync(fifo, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+    const s = new net.Socket({ fd, readable: true, writable: false });
+    let buf = '';
+    s.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const cmd = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (cmd === 'power') { raiseSelf(); send('power:key'); }
+        else if (cmd === 'menu') { raiseSelf(); send('menu:key'); }
+        else if (/^(vol-up|vol-down|vol-mute|mic-mute)$/.test(cmd)) send('media-key', cmd, true);
+      }
+    });
+    s.on('error', () => {});
+  } catch (_) { /* no FIFO: keys still work inside the Slate window */ }
 }
 
-let lastActivity = 0;
-ipcMain.handle('view:create', (e, id, url) => {
-  if (!fromShell(e) || views.has(id) || !allowedUrl(url)) return false;
-  const v = new WebContentsView({ webPreferences: { session: web, sandbox: true, contextIsolation: true, plugins: true } });
-  v.setVisible(false);
-  win.contentView.addChildView(v);
-  views.set(id, v);
-  const wc = v.webContents;
-  const state = () => {
-    if (wc.isDestroyed()) return;
-    const h = wc.navigationHistory;
-    send('view:state', id, { url: wc.getURL(), title: wc.getTitle(), loading: wc.isLoading(), back: h.canGoBack(), fwd: h.canGoForward() });
-  };
-  ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'].forEach((ev) => wc.on(ev, state));
-
-  wc.setWindowOpenHandler(({ url, disposition }) => {
-    // window.open() popups (Microsoft/Google sign-in) stay real popups so window.opener keeps working.
-    if (disposition === 'new-window') return { action: 'allow', overrideBrowserWindowOptions: { parent: win, width: 520, height: 700, autoHideMenuBar: true } };
-    if (allowedUrl(url)) send('tab:new', url);          // target=_blank links become Slate tabs
-    return { action: 'deny' };
-  });
-  wc.on('before-input-event', (ev, i) => {
-    const now = Date.now();
-    if (now - lastActivity > 1000) { lastActivity = now; send('activity'); }  // keeps idle-wipe honest
-    if (i.type === 'keyDown' && (i.control || i.meta) && /^[twlTWL]$/.test(i.key)) { ev.preventDefault(); send('shortcut', id, i.key.toLowerCase()); }
-    if (i.type === 'keyDown' && (i.key === 'PowerOff' || i.key === 'Power' || i.code === 'Power')) { ev.preventDefault(); send('power:key'); }
-  });
-  wc.loadURL(url);
-  return true;
+/* ---------- downloads (Chromium saves into DL) ---------- */
+function listDownloads() {
+  let names = [];
+  try { names = fs.readdirSync(DL); } catch (_) { return []; }
+  const out = [];
+  for (const name of names) {
+    try {
+      const st = fs.statSync(path.join(DL, name));
+      if (!st.isFile()) continue;
+      out.push({ name, kb: Math.max(1, Math.ceil(st.size / 1024)), url: pathToFileURL(path.join(DL, name)).href,
+        partial: /\.(crdownload|part)$/i.test(name) || /^\.com\.google\.Chrome\./.test(name) });
+    } catch (_) {}
+  }
+  return out;
+}
+let dlSig = '';
+setInterval(() => {
+  const list = listDownloads(), sig = JSON.stringify(list);
+  if (sig !== dlSig) { dlSig = sig; send('dl:list', list); }
+}, 1200);
+ipcMain.handle('dl:list', (e) => (fromShell(e) ? listDownloads() : []));
+ipcMain.on('dl:delete', (e, name) => {
+  if (!fromShell(e)) return;
+  fs.rmSync(path.join(DL, path.basename(String(name))), { force: true });
 });
-
-ipcMain.on('view:go', (e, id, url) => { if (fromShell(e) && allowedUrl(url)) views.get(id)?.webContents.loadURL(url); });
-ipcMain.on('view:cmd', (e, id, c) => {
-  const wc = fromShell(e) && views.get(id)?.webContents;
-  if (!wc) return;
-  const h = wc.navigationHistory;
-  if (c === 'back' && h.canGoBack()) h.goBack();
-  if (c === 'fwd' && h.canGoForward()) h.goForward();
-  if (c === 'reload') wc.reload();
-  if (c === 'stop') wc.stop();
-});
-ipcMain.on('view:bounds', (e, id, r) => {
-  const v = fromShell(e) && views.get(id);
-  if (!v || !r) return;
-  v.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) });
-  v.setVisible(true);
-});
-// Native views always draw above the HTML. When a menu, dialog or another window covers a tab,
-// the desktop hides the view and shows this snapshot in its place.
-ipcMain.handle('view:hide', async (e, id) => {
-  const v = fromShell(e) && views.get(id);
-  if (!v) return null;
-  let url = null;
-  try { url = (await v.webContents.capturePage()).toDataURL(); } catch (_) {}
-  if (views.get(id) === v) v.setVisible(false);
-  return url;
-});
-ipcMain.on('view:destroy', (e, id) => { if (fromShell(e)) destroyView(id); });
 
 /* ---------- the stateless parts ---------- */
 async function wipeAll() {
-  for (const id of [...views.keys()]) destroyView(id);
-  for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.destroy();   // stray sign-in popups
-  await web.clearStorageData();
-  await web.clearCache();
-  await web.clearAuthCache();
+  await closeBrowser();
+  for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.destroy();
+  fs.rmSync(BPROFILE, { recursive: true, force: true });
   for (const f of fs.readdirSync(DL)) fs.rmSync(path.join(DL, f), { recursive: true, force: true });
+  dlSig = '';
 }
 ipcMain.handle('session:end', (e) => fromShell(e) && wipeAll());
 ipcMain.handle('power', async (e, kind) => {
@@ -169,11 +256,6 @@ ipcMain.handle('power', async (e, kind) => {
   if (kind === 'quit') { app.quit(); return true; }
   if (LIVE) { execFile('systemctl', [kind === 'restart' ? 'reboot' : 'poweroff']); return true; }
   return false;                                         // dev mode: the desktop simulates it
-});
-ipcMain.on('dl:delete', (e, name) => {
-  if (!fromShell(e)) return;
-  const p = path.join(DL, path.basename(String(name)));
-  fs.rmSync(p, { force: true });
 });
 
 /* ---------- network: NetworkManager through nmcli (Slate image only) ---------- */
@@ -233,6 +315,105 @@ ipcMain.handle('net:disconnect', async (e, device) => {
   return { ok: r.ok, err: r.err };
 });
 
+/* ---------- sound: PipeWire through wpctl / pw-dump (Slate image only) ---------- */
+const WPCTL = '/usr/bin/wpctl', PWDUMP = '/usr/bin/pw-dump';
+const hasPW = () => process.platform === 'linux' && fs.existsSync(WPCTL) && fs.existsSync(PWDUMP);
+function run(cmd, args, timeout = 15000) {
+  return new Promise((resolve) => execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) =>
+    resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || (err && err.message) || '').trim() })));
+}
+function parseVolume(text) {                                  // "Volume: 0.40" or "Volume: 0.40 [MUTED]"
+  const m = /Volume:\s*([\d.]+)(.*MUTED)?/.exec(text);
+  return m ? { volume: Number(m[1]), muted: Boolean(m[2]) } : { volume: null, muted: false };
+}
+function parsePwDump(json) {
+  let list; try { list = JSON.parse(json); } catch (_) { return { sinks: [], sources: [], defaults: {} }; }
+  const nodes = (cls) => list
+    .filter((o) => o.type === 'PipeWire:Interface:Node' && o.info && o.info.props && o.info.props['media.class'] === cls)
+    .map((o) => ({ id: o.id, name: o.info.props['node.name'], desc: o.info.props['node.description'] || o.info.props['node.nick'] || o.info.props['node.name'] }));
+  const defaults = {};
+  for (const o of list) {
+    if (o.type !== 'PipeWire:Interface:Metadata' || !o.props || o.props['metadata.name'] !== 'default' || !Array.isArray(o.metadata)) continue;
+    for (const m of o.metadata) {
+      let v = m.value; if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) {} }
+      if (m.key === 'default.audio.sink') defaults.sink = v && v.name;
+      if (m.key === 'default.audio.source') defaults.source = v && v.name;
+    }
+  }
+  return { sinks: nodes('Audio/Sink'), sources: nodes('Audio/Source'), defaults };
+}
+ipcMain.handle('audio:state', async (e) => {
+  if (!fromShell(e)) return null;
+  if (!hasPW()) return { available: false };
+  const [dump, out, mic] = await Promise.all([run(PWDUMP, []), run(WPCTL, ['get-volume', '@DEFAULT_AUDIO_SINK@']), run(WPCTL, ['get-volume', '@DEFAULT_AUDIO_SOURCE@'])]);
+  const d = parsePwDump(dump.out);
+  return { available: true, sinks: d.sinks, sources: d.sources, defaultSink: d.defaults.sink, defaultSource: d.defaults.source, output: parseVolume(out.out), input: parseVolume(mic.out) };
+});
+ipcMain.handle('audio:set', async (e, kind, change) => {
+  if (!fromShell(e) || !hasPW() || !change) return false;
+  const target = kind === 'input' ? '@DEFAULT_AUDIO_SOURCE@' : '@DEFAULT_AUDIO_SINK@';
+  if (Number.isInteger(change.defaultId)) await run(WPCTL, ['set-default', String(change.defaultId)]);
+  if (typeof change.volume === 'number' && isFinite(change.volume)) await run(WPCTL, ['set-volume', '-l', '1.0', target, String(Math.max(0, Math.min(1, change.volume)).toFixed(2))]);
+  if (typeof change.muted === 'boolean') await run(WPCTL, ['set-mute', target, change.muted ? '1' : '0']);
+  return true;
+});
+
+/* ---------- Bluetooth: BlueZ through bluetoothctl (Slate image only) ---------- */
+// Pairings live in /var/lib/bluetooth on the RAM overlay, so they are forgotten at power-off.
+const BTCTL = '/usr/bin/bluetoothctl';
+const hasBT = () => process.platform === 'linux' && fs.existsSync(BTCTL);
+const MAC = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i;
+const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '');
+function btDevices(text) {                                     // "Device AA:BB:CC:DD:EE:FF Some Name"
+  const out = new Map();
+  for (const line of stripAnsi(text).split('\n')) {
+    const m = /Device\s+(([0-9A-F]{2}:){5}[0-9A-F]{2})\s*(.*)$/i.exec(line);
+    if (m) out.set(m[1].toUpperCase(), m[3].trim() || m[1]);
+  }
+  return out;
+}
+async function btState() {
+  const list = await run(BTCTL, ['list']);
+  if (!/Controller\s/.test(stripAnsi(list.out))) return { available: true, adapter: false };
+  const [show, all, paired, connected] = await Promise.all([
+    run(BTCTL, ['show']), run(BTCTL, ['devices']), run(BTCTL, ['devices', 'Paired']), run(BTCTL, ['devices', 'Connected'])]);
+  const p = btDevices(paired.out), c = btDevices(connected.out);
+  const devices = [...btDevices(all.out)].map(([mac, name]) => ({ mac, name, paired: p.has(mac), connected: c.has(mac) }))
+    .filter((d) => d.paired || d.connected || !/^([0-9A-F]{2}[-:]){5}[0-9A-F]{2}$/i.test(d.name))   // hide nameless beacons
+    .sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || a.name.localeCompare(b.name));
+  return { available: true, adapter: true, powered: /Powered:\s*yes/.test(stripAnsi(show.out)), devices };
+}
+ipcMain.handle('bt:state', async (e) => (!fromShell(e) ? null : hasBT() ? btState() : { available: false }));
+ipcMain.handle('bt:scan', async (e) => {
+  if (!fromShell(e) || !hasBT()) return null;
+  await run(BTCTL, ['power', 'on']);
+  await run(BTCTL, ['--timeout', '10', 'scan', 'on'], 20000);
+  return btState();
+});
+ipcMain.handle('bt:power', async (e, on) => {
+  if (!fromShell(e) || !hasBT()) return null;
+  await run(BTCTL, ['power', on ? 'on' : 'off']);
+  return btState();
+});
+ipcMain.handle('bt:act', async (e, action, mac) => {
+  if (!fromShell(e) || !hasBT() || !MAC.test(String(mac))) return { ok: false, err: 'Unknown device' };
+  if (action === 'connect') {                                  // pair (if needed), trust, then connect
+    const st = await btState();
+    const d = (st.devices || []).find((x) => x.mac === mac.toUpperCase());
+    if (!d || !d.paired) {
+      const p = await run(BTCTL, ['--agent', 'NoInputNoOutput', '--timeout', '25', 'pair', mac], 35000);
+      if (!/Pairing successful|AlreadyExists/i.test(stripAnsi(p.out + p.err))) return { ok: false, err: 'Pairing failed. Put the device in pairing mode and try again.' };
+    }
+    await run(BTCTL, ['trust', mac]);
+    const c = await run(BTCTL, ['--timeout', '15', 'connect', mac], 25000);
+    const ok = /Connection successful|Already connected/i.test(stripAnsi(c.out + c.err));
+    return { ok, err: ok ? '' : 'Connected to pairing, but the device did not accept the connection.' };
+  }
+  if (action === 'disconnect') { const r = await run(BTCTL, ['disconnect', mac]); return { ok: r.ok, err: r.err }; }
+  if (action === 'forget') { const r = await run(BTCTL, ['remove', mac]); return { ok: r.ok, err: r.err }; }
+  return { ok: false, err: 'Unknown action' };
+});
+
 /* ---------- info for the desktop ---------- */
 let BUILD = null;                                        // written by slate-live/build.sh into the image
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8')); } catch (_) {}
@@ -240,16 +421,39 @@ ipcMain.on('env:get', (e) => { e.returnValue = { live: LIVE, kiosk: KIOSK, platf
 ipcMain.on('config:get', (e) => { e.returnValue = CONFIG; });
 ipcMain.handle('idle', () => powerMonitor.getSystemIdleTime());   // 0 where unsupported (some Wayland setups)
 ipcMain.handle('metrics', () => {
-  const tabPids = new Set([...views.values()].map((v) => { try { return v.webContents.getOSProcessId(); } catch (_) { return -1; } }));
-  let tabs = 0, shell = 0;
-  for (const p of app.getAppMetrics()) {
-    const mb = p.memory.workingSetSize / 1024;
-    if (tabPids.has(p.pid)) tabs += mb; else shell += mb;
+  // Shell memory from Electron; browser memory from /proc for every process of our profile.
+  let shell = 0, tabs = 0;
+  for (const p of app.getAppMetrics()) shell += p.memory.workingSetSize / 1024;
+  for (const pid of browserPids()) {
+    try { tabs += Number(fs.readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]) * 4096 / 1048576; } catch (_) {}
   }
   const total = os.totalmem() / 1048576, used = total - os.freemem() / 1048576;
-  return { total, used, tabs, shell, other: Math.max(0, used - tabs - shell), tabCount: views.size };
+  const windows = [...wins.values()].filter((w) => !isSelf(w)).length;
+  return { total, used, tabs, shell, other: Math.max(0, used - tabs - shell), tabCount: windows };
 });
 
-app.whenReady().then(createWindow);
+// If the shell crashed and slate-shell-loop restarted it, the old session's browser and files
+// are still around. They belong to nobody now: close them and erase them (image only).
+function sweepOldSessions() {
+  if (!LIVE || process.platform !== 'linux') return;
+  const prefix = path.join(os.tmpdir(), 'slate-');
+  for (const d of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(d) || +d === process.pid) continue;
+    try {
+      const args = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8').split(/[\0 ]/);
+      if (args.some((a) => a.startsWith(`--user-data-dir=${prefix}`) && !a.startsWith(`--user-data-dir=${RUN}`))) process.kill(+d, 'SIGKILL');
+    } catch (_) {}
+  }
+  for (const n of fs.readdirSync(os.tmpdir())) {
+    const p = path.join(os.tmpdir(), n);
+    if (n.startsWith('slate-') && p !== RUN) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {} }
+  }
+}
+
+app.whenReady().then(() => { sweepOldSessions(); createWindow(); startToplevels(); startControl(); });
 app.on('window-all-closed', () => app.quit());
-app.on('quit', () => { try { fs.rmSync(RUN, { recursive: true, force: true }); } catch (_) {} });
+app.on('before-quit', () => { try { tl?.kill(); } catch (_) {} });
+app.on('quit', () => {
+  for (const pid of browserPids()) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} }
+  try { fs.rmSync(RUN, { recursive: true, force: true }); } catch (_) {}
+});
