@@ -2,6 +2,14 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.10.1
+- **Crash reports.** When the Slate desktop on a PC stops unexpectedly (and its restart loop brings it
+  back with a new, empty session), the PC now says why at its next check-in: the Activity page logs it
+  in plain words (a crash, out of memory, killed, …) and the PCs page shows *Desktop restarted* with the
+  exit reason and the desktop's last 40 lines of output (web addresses removed). Needs Slate v0.10.1.
+- The PCs page shows memory in use, not just installed (red above 85%).
+- Slate v0.10.1 also stops the desktop window from ever closing on request.
+
 ## 0.10.0
 - **Other subnets (VLANs)** on the Network boot page. List the subnets of a segmented network and
   PCs there can network-boot through a DHCP relay (`ip helper-address` pointing at this server), still

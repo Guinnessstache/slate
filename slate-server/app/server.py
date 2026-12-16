@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -416,7 +416,7 @@ def client_payload(s, mac=None):
 def record_checkin(ip, b):
     """Returns the PC's MAC, or False when this address is checking in too often."""
     now = time.time()
-    dup = None
+    dup = crashed = None
     mac = clean(b.get("id"), 17).lower()
     if not MAC_RE.match(mac):
         raise ValueError("id must be a MAC address")
@@ -438,6 +438,15 @@ def record_checkin(ip, b):
                  seen=[clean(x, 16) for x in seen[:50]],
                  features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else [])
                            if f in ("remote", "chat", "restart", "policy", "signage")])
+        c["mem_used_mb"] = num(b.get("mem_used_mb"), 10 ** 7)
+        le = b.get("lastExit") if isinstance(b.get("lastExit"), dict) else None
+        if le:
+            crash = {"at": num(le.get("at"), 10 ** 10) or now, "rc": int(num(le.get("rc"), 1000)), "oom": int(num(le.get("oom"), 10 ** 6)),
+                     "ran": num(le.get("ran"), 10 ** 8),
+                     "log": re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(le.get("log") or ""))[-4000:]}
+            if crash["at"] != (c.get("crash") or {}).get("at"):
+                c["crash"] = crash
+                crashed = (c.get("hostname") or mac, crash)
         ack = clean(b.get("restartAck"), 32)
         if ack and mac in restarts and restarts[mac]["id"] == ack:
             restarts[mac]["acked"] = now
@@ -453,6 +462,9 @@ def record_checkin(ip, b):
             chat_session_changed(mac, c)
         new = mac not in clients
         clients[mac] = c
+    if crashed:
+        audit("system", ip, f"The Slate desktop on {crashed[0]} stopped unexpectedly and restarted with a new session: "
+                            f"{exit_reason(crashed[1])}. Details are on the PCs page.")
     if dup:
         audit("system", ip, f"Two copies of Slate seem to be running on {dup}: its session keeps switching between two. "
                             "Restart that PC; Slate v0.9.1 prevents this.")
@@ -468,7 +480,7 @@ def record_checkin(ip, b):
 # Known PCs are saved, so the list (and Wake-on-LAN) survives a server restart. Only what's needed to
 # recognise and wake a PC is kept; messages "seen" and uptime live in memory.
 PCS_FILE = DATA / "pcs.json"
-PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features", "sign")
+PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features", "sign", "crash")
 pcs_dirty = threading.Event()
 RESTORING = threading.Event()                          # set once a restore has written its files
 
@@ -497,6 +509,21 @@ def pcs_saver():
         tmp = PCS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(data))
         tmp.replace(PCS_FILE)
+
+
+SIGNALS = {4: "an illegal instruction", 5: "a crash check in Chromium (SIGTRAP)", 6: "an abort (SIGABRT)",
+           7: "a bus error", 9: "being killed (SIGKILL)", 11: "a crash (segmentation fault)", 15: "being told to stop (SIGTERM)"}
+
+
+def exit_reason(c):
+    rc = c.get("rc", -1)
+    if c.get("oom"):
+        return "the PC ran out of memory and the kernel stopped it"
+    if rc > 128:
+        return SIGNALS.get(rc - 128, f"signal {rc - 128}")
+    if rc == 0:
+        return "it quit without being asked to"
+    return f"it exited with error code {rc}"
 
 
 def clean_subnets(raw):

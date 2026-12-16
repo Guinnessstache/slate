@@ -1,6 +1,6 @@
 {
   "name": "slate-shell",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Slate: a stateless HTML desktop that runs as the whole session on a bootable USB stick",
   "private": true,
   "main": "main.js",

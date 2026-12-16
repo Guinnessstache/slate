@@ -480,15 +480,16 @@ function drawFleetOverview(){
   $('#goMsg').onclick=e=>{e.preventDefault();$('#tabs [data-t=messages]').click()};
 }
 async function loadPcs(){
-  try{const r=await api('clients'),on=r.clients.filter(c=>c.online).length;
+  try{const r=await api('clients'),on=r.clients.filter(c=>c.online).length;PCS_LAST=r.clients;
     $('#fCount').textContent=`${on} online`;
     $('#fList').innerHTML=r.clients.length?'<tr><th>PC</th><th>Address</th><th>MAC</th><th>Slate</th><th>Memory</th><th>Up for</th><th>Last check-in</th><th></th></tr>'+r.clients.map(c=>`<tr>
-      <td><span class="on-dot ${c.online?'on':''}" title="${c.online?'Online':'Offline'}"></span><b>${esc(c.hostname||'(no name)')}</b>${c.sign?'<span class="badge def" title="Shows digital signage; see the Signage page">Sign</span>':''}${c.model?`<br><small class="mut" style="margin-left:17px">${esc(c.model)}</small>`:''}</td>
+      <td><span class="on-dot ${c.online?'on':''}" title="${c.online?'Online':'Offline'}"></span><b>${esc(c.hostname||'(no name)')}</b>${c.sign?'<span class="badge def" title="Shows digital signage; see the Signage page">Sign</span>':''}${c.crash&&Date.now()/1000-c.crash.at<7*86400?`<button class="badge warn" style="border:0;cursor:pointer" data-crash="${esc(c.mac)}" title="The Slate desktop stopped unexpectedly and restarted. Click for details.">Desktop restarted ${when(c.crash.at)}</button>`:''}${c.model?`<br><small class="mut" style="margin-left:17px">${esc(c.model)}</small>`:''}</td>
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
-      <td>${c.ram_mb?(c.ram_mb/1024).toFixed(1)+' GB':'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
+      <td>${c.ram_mb?(c.mem_used_mb?`<span class="${c.online&&c.mem_used_mb/c.ram_mb>.85?'err':''}" title="In use now, of the PC's total">${(c.mem_used_mb/1024).toFixed(1)} / ${(c.ram_mb/1024).toFixed(1)} GB</span>`:(c.ram_mb/1024).toFixed(1)+' GB'):'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
       <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}${c.online?(c.restarting?'<span class="badge warn" title="The person has a minute to save files first">Restarting…</span>':(c.features||[]).includes('restart')?`<button data-restart="${esc(c.mac)}" data-host="${esc(c.hostname)}">Restart</button>`:''):''}</td></tr>`).join('')
       :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
+    showCrash();
   }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
 }
 $('#bWakeAll').onclick=async()=>{try{const r=await api('clients/wake',{offline:true});toast(`Sent a wake-up to ${r.woken} PC${r.woken==1?'':'s'}. They show as online once Slate is up.`);loadPcs()}catch(e){toast(e.message)}};
@@ -523,6 +524,7 @@ document.addEventListener('click',async e=>{
     else if((v=g('unlink'))){await api('links/remove',{id:v});toast('Link removed');loadMsgs()}
     else if((v=g('forget'))){await api('clients/forget',{id:v});loadPcs()}
     else if((v=g('chat'))){CH.sel=v;CH.n=0;$('#tabs [data-t=chat]').click()}
+    else if((v=g('crash'))){CRASH_OPEN=CRASH_OPEN===v?null:v;showCrash()}
     else if((v=g('restart'))){const h=e.target.closest('button').dataset.host||v;
       if(!confirm(`Restart ${h}? The person using it gets a one-minute warning, then the session is erased and the PC restarts.`))return;
       await api('clients/restart',{id:v});toast(`${h} restarts in about a minute`);loadPcs()}
@@ -634,6 +636,14 @@ $('#vEnd').onclick=async()=>{if(!RS)return;
   else{$('#viewer').hidden=true;$('#vEnd').textContent='End session';RS=null}};
 
 
+let PCS_LAST=[],CRASH_OPEN=null;
+function showCrash(){for(const r of document.querySelectorAll('#fList .crashrow'))r.remove();if(!CRASH_OPEN)return;
+  const c=PCS_LAST.find(x=>x.mac===CRASH_OPEN),b=document.querySelector(`#fList [data-crash="${CSS.escape(CRASH_OPEN)}"]`);if(!c||!c.crash||!b)return;
+  const k=c.crash,tr=b.closest('tr'),row=document.createElement('tr');row.className='crashrow';
+      row.innerHTML=`<td colspan="8"><p style="margin:0 0 6px"><b>The Slate desktop stopped ${when(k.at)}</b> after running ${dur(k.ran)}: ${esc(crashWhy(k))}. It restarted at once with a new, empty session. The PC itself kept running.</p>
+        ${k.log?`<p class="mut" style="margin:0 0 4px">Its last output (web addresses removed):</p><pre class="log" style="max-height:260px">${esc(k.log)}</pre>`:'<p class="mut" style="margin:0">It printed nothing before it stopped.</p>'}</td>`;
+      tr.after(row);const pre=row.querySelector('pre');if(pre)pre.scrollTop=pre.scrollHeight}
+const crashWhy=k=>k.oom?'the PC ran out of memory and the kernel stopped it':k.rc>128?({4:'an illegal instruction',5:'a crash check in Chromium (SIGTRAP)',6:'an abort (SIGABRT)',7:'a bus error',9:'it was killed (SIGKILL)',11:'a crash (segmentation fault)',15:'it was told to stop (SIGTERM)'}[k.rc-128]||'signal '+(k.rc-128)):k.rc===0?'it quit without being asked to':'it exited with error code '+k.rc;
 /* ---- digital signage ---- */
 const SG={d:null,sel:null,edit:null,dirty:false};
 const DAYN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];

@@ -76,6 +76,9 @@ function createWindow() {
   // The shell page never navigates away; web links it opens go to the browser.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => { if (webUrl(url)) openBrowser(url); return { action: 'deny' }; });
+  // The desktop never closes on request (a compositor close, a stray Alt+F4): losing it would end the
+  // session. Slate quits it only on purpose.
+  if (LIVE) win.on('close', (e) => { if (!QUITTING) e.preventDefault(); });
 
   win.webContents.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown') return;
@@ -891,6 +894,30 @@ function fleetNic(serverHost) {
   return all.find((x) => sv != null && (ip4(x.address) & ip4(x.netmask)) >>> 0 === (sv & ip4(x.netmask)) >>> 0) || all[0] || null;
 }
 const readSys = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch (_) { return ''; } };
+// How the previous copy of the desktop ended, written by slate-shell-loop (see there). Reported once to
+// Slate Server, so a crash shows up on its Activity page instead of as a mysteriously new session.
+const LAST_EXIT = (() => {
+  if (!LIVE) return null;
+  const f = path.join(process.env.XDG_RUNTIME_DIR || '/tmp', 'slate-last-exit');
+  try {
+    const t = fs.readFileSync(f, 'utf8'); fs.rmSync(f, { force: true });
+    const v = Object.fromEntries([...t.matchAll(/(\w+)=(-?\d+)/g)].map((m) => [m[1], +m[2]]));
+    if (v.rc === 3) return null;                                               // a duplicate copy that left
+    let log = '';
+    try { log = fs.readFileSync(f + '.out', 'utf8'); } catch (_) {}
+    // its last output, minus anything that looks like a web address (pages the person had open)
+    log = log.split('\n').filter((l) => l.trim()).slice(-40).join('\n').replace(/\b(?:https?|wss?|file):\/\/\S+/g, '[address]').slice(-4000);
+    return { rc: v.rc, oom: v.oom || 0, ran: v.ran || 0, at: v.at || 0, log };
+  } catch (_) { return null; }
+})();
+let QUITTING = false;
+app.on('before-quit', () => { QUITTING = true; });
+function memUsedMb() {
+  try {
+    const m = fs.readFileSync('/proc/meminfo', 'utf8'), kb = (k) => +((m.match(new RegExp(`^${k}:\\s+(\\d+)`, 'm')) || [])[1] || 0);
+    return Math.round((kb('MemTotal') - kb('MemAvailable')) / 1024);
+  } catch (_) { return 0; }
+}
 const MODEL = [readSys('/sys/class/dmi/id/sys_vendor'), readSys('/sys/class/dmi/id/product_name')]
   .filter((x) => x && !/to be filled|default string|system product name/i.test(x)).join(' ').slice(0, 80);
 
@@ -1072,13 +1099,15 @@ async function checkIn(once) {
     try {
       const r = await pinnedPost(FLEET.srv, '/api/client/checkin', {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
-        image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
+        image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576), mem_used_mb: memUsedMb(),
+        ...(LAST_EXIT && !FLEET.exitSent ? { lastExit: LAST_EXIT } : {}),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
         features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy', 'signage'], session: FLEET.session,
         ...(RESTART.id ? { restartAck: RESTART.id } : {}),
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
       if (r.remote) remoteOffer(r.remote);
+      FLEET.exitSent = true;
       if (r.restart) restartFromServer(r.restart);
       signApply(r.sign && typeof r.sign === 'object' ? r.sign : null);
       if (r.chat && r.chat.last > CHAT.n) chatKick();

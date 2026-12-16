@@ -4,9 +4,18 @@
 # never a second desktop checking in to Slate Server with its own session (see main.js as well).
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/slate-shell-loop.lock"
 flock -n 9 || exit 0
+EXITLOG="${XDG_RUNTIME_DIR:-/tmp}/slate-last-exit"
+oom_kills() { awk '/^oom_kill /{print $2; f=1} END{if(!f) print 0}' /proc/vmstat 2>/dev/null; }
 while true; do
   started=$(date +%s)
-  /opt/slate/electron/electron --ozone-platform=wayland /opt/slate/app 9>&-
+  oom=$(oom_kills)
+  # keep the last lines it printed (errors from Chromium, Wayland and Slate) for the crash report;
+  # tail holds only those in memory, so a chatty desktop can't fill anything up
+  { /opt/slate/electron/electron --ozone-platform=wayland /opt/slate/app 9>&- 2>&1; echo $? > "$EXITLOG.rc"; } | tail -n 300 > "$EXITLOG.out"
+  rc=$(cat "$EXITLOG.rc" 2>/dev/null || echo 255)
+  # How the desktop ended, for the next copy to report to Slate Server: its exit code (128 + signal
+  # when it was killed) and whether the kernel's out-of-memory killer ran meanwhile.
+  printf 'rc=%s oom=%s ran=%s at=%s\n' "$rc" "$(( $(oom_kills) - oom ))" "$(( $(date +%s) - started ))" "$(date +%s)" > "$EXITLOG"
   # a copy that left at once (another Slate is still running): wait longer before trying again
   if [ $(( $(date +%s) - started )) -lt 5 ]; then sleep 5; else sleep 1; fi
 done

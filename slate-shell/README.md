@@ -38,6 +38,13 @@ popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the 
 `slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
 While a browser window is in front, notifications appear inside the taskbar strip.
 
+**Crash reports.** `slate-shell-loop` restarts the desktop if it ever stops, which means a new,
+empty session. It keeps the desktop's last 300 lines of output (in memory, via `tail`), its exit code
+and whether the kernel's out-of-memory killer ran, in `$XDG_RUNTIME_DIR/slate-last-exit`. The next
+copy reads that once and sends it with its first check-in (last 40 lines, web addresses removed), so
+Slate Server can show what happened. The desktop window also refuses to close on request (a
+compositor close or a stray Alt+F4); only Slate itself quits it.
+
 **Signage.** When Slate Server puts the PC in a signage group, Slate erases the session and opens a
 full-screen player window over the desktop, in its own in-memory browser profile. Web pages load
 directly; images and videos are downloaded over the pinned connection, checked against their SHA-256,
