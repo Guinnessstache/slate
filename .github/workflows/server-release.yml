@@ -48,6 +48,9 @@ jobs:
           tar --exclude='__pycache__' --exclude='slate-server/bootloaders' --owner=0 --group=0 \
               -czf "dist/slate-server-$v.tar.gz" slate-server
 
+      - name: Get Debian 13 (Docker Hub, or a mirror when it's down)
+        run: bash slate-live/get-debian.sh
+
       - name: Installer ISO (built in Debian 13, so it carries Debian's signed boot loaders)
         run: |
           docker run --rm -v "$PWD:/src" -w /src debian:trixie bash -c '
