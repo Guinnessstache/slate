@@ -170,6 +170,23 @@ That's where the **When a PC network-boots** setting on the Network boot page co
 So PCs can be set to network-boot first permanently and still start Windows normally; on an incident
 day, switch to **Start Slate** and every PC that restarts, or that you wake, comes up in Slate.
 
+## Session rules and restarting PCs
+
+Settings > **Sessions on Slate PCs** sets, for every Slate PC that checks in:
+
+- **Idle wipe**: erase a session after 5, 10, 15 or 30 minutes or an hour without use, or never.
+  *Let each PC choose* leaves it to the PC (off unless someone sets it in Slate's Settings > Session).
+- **Longest session**: end any session after 30 minutes to 8 hours, in use or not, with warnings at
+  5 minutes and 1 minute. Handy for shared PCs with a queue.
+- **People can't change the idle wipe on the PC**: Slate's Settings > Session shows IT's setting
+  greyed out. Unlocked, IT's setting is the starting point and people can change it for their session.
+
+**Restart** (on each online PC in the PCs page) and **Restart all online PCs** send a restart with the
+next check-in (within 15 seconds). The PC shows *IT is restarting this PC in 1:00*, with **Restart now**,
+so the person can copy files to USB first; then the session is erased and the PC restarts. The PC
+confirms it got the request, so it isn't restarted again when it comes back. Both need Slate v0.9.0
+or newer on the PC; every change and restart is on the Activity page.
+
 ## Chat with IT
 
 On Slate PCs that booted from this server (Slate v0.7.0 or newer), **Chat with IT** is in the Start
@@ -391,6 +408,18 @@ Not tested yet: many PCs at once, and how it feels over a slow or busy network.
   levels were refused. **Seen on** counted the PCs that had shown the message.
 
 Not tested yet: real PCs (needs a Slate v0.5.0 image), and many PCs at once.
+
+## Tested (session rules, restart)
+
+A real Slate Server and the Slate desktop connected to it over pinned HTTPS. Idle wipe 5 minutes,
+locked: the PC showed 5 min greyed out with "Set by your IT team" and ignored a click on Off. Unlocked
+at 15 minutes: the PC switched to 15 min within one check-in and let the person pick 30 min, which
+stayed when IT then changed its setting to 10 minutes; locking 10 minutes overrode it. Longest
+session 30 minutes, with the PC's clock moved to 62 seconds before the end: the "Time's up soon"
+warning counted down, then the session ended with a notice. Restart from the PCs page: the dashboard
+asked first and showed *Restarting…*; the PC showed the warning within one check-in, **Restart now**
+erased the session and restarted, and it wasn't asked to restart again afterwards. Both actions are on
+the Activity page.
 
 ## Tested (backup and restore)
 

@@ -283,7 +283,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .accs input{width:44px;height:40px;border:0;background:none;padding:0}
 .seg{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:10px;background:var(--fld)}
 .wc .seg button{border:0;background:none;min-height:34px}
-.wc .seg button.on{background:var(--acc);color:#fff}
+.wc .seg button.on{background:var(--acc);color:#fff}.wc .seg.locked button:not(.on){opacity:.45}.wc .seg button:disabled{cursor:not-allowed}
+#idle button{margin-left:10px;border:0;border-radius:8px;padding:5px 12px;background:#fff;color:#111;font-weight:600;cursor:pointer}
 .nets{list-style:none;margin:0;padding:0}
 .nets li{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--wln)}
 .sig{display:flex;align-items:flex-end;gap:2px;height:16px;width:22px;flex:none}
@@ -447,6 +448,13 @@ let tt;
 function toast(m,ms=3400){const t=$('#toast');t.textContent=m;t.classList.toggle('inbar',browserOnTop());t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,ms)}
 /* Slate Server (PCs that network-booted): broadcast messages and incident links */
 const FL={st:null};
+// Session rules from Slate Server: its idle wipe applies unless the person picked their own here (and
+// always, when IT has locked it); its longest session applies always.
+const pol=()=>FL.st&&FL.st.enabled&&FL.st.policy||null;
+const idleLocked=()=>!!(pol()&&pol().locked&&pol().idle!=null);
+function idleSecs(){const p=pol();return p&&p.idle!=null&&(p.locked||!S.idleSet)?p.idle:S.idle}
+function durStr(sec){if(sec<60)return`${sec} sec`;const m=Math.round(sec/60);if(m<60)return`${m} min`;const h=Math.floor(m/60),r=m%60;return`${h} hour${h==1?'':'s'}${r?` ${r} min`:''}`}
+const RST={end:0,by:'',iv:null};
 const flMsgs=()=>FL.st?.messages||[],flLinks=()=>FL.st?.links||[];
 const LVL={info:'Info',warning:'Warning',urgent:'Urgent'};
 function processFleet(){
@@ -865,10 +873,13 @@ function mkSettings(c,w,tab){
     ${b.powered?(rows?`<ul class="dev">${rows}</ul>`:'<p class="mut">No devices yet. Put your device in pairing mode, then search.</p>'):''}
     <p class="mut">Pairings are forgotten at shutdown, like everything else in Slate. Keyboards that ask you to type a code can't pair yet.</p>`;
   },
-  session:()=>`<h3>Idle wipe</h3><p class="mut">Erases the session after a period of inactivity, for libraries and shared PCs. A countdown warning comes first.</p>
-   <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
+  session:()=>{const p=pol(),cur=idleSecs(),opts=IDLE.some(([s])=>s===cur)?IDLE:[...IDLE,[cur,durStr(cur)]].sort((a,b)=>a[0]-b[0]);
+   return `<h3>Idle wipe</h3><p class="mut">Erases the session after a period of inactivity, for libraries and shared PCs. A countdown warning comes first.</p>
+   <div class="seg${idleLocked()?' locked':''}">${opts.map(([s,l])=>`<button data-i="${s}" class="${cur===s?'on':''}"${idleLocked()?' disabled':''}>${l}</button>`).join('')}</div>
+   ${idleLocked()?'<p class="mut">Set by your IT team on Slate Server, so it can\'t be changed here.</p>':p&&p.idle!=null&&!S.idleSet?'<p class="mut">This is your IT team\'s setting from Slate Server. You can change it for this session.</p>':''}
+   ${p&&p.max?`<h3>Session length</h3><p class="mut">Your IT team limits sessions on this PC to ${durStr(p.max)}. This one ends ${new Date(S.boot+p.max*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}, with warnings first.</p>`:''}
    <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
-   <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
+   <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`},
   about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Slate Server</dt><dd>${FL.st?.enabled?`${esc(FL.st.server)}, ${FL.st.connected?'connected':'not reachable right now'}`:'None (this PC didn\'t start from a Slate Server)'}</dd><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
  if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();
@@ -898,7 +909,7 @@ function mkSettings(c,w,tab){
   if((v=g('w'))!=null){if(v==='none')S.img=null;else{S.wall=v;S.img=null}applyTheme();draw();return}
   if((v=g('c'))){S.acc=v;applyTheme();draw();return}
   if((v=g('y'))){S.style=v;applyTheme();draw();return}
-  if((v=g('i'))!=null){S.idle=+v;S.last=Date.now();draw();toast(+v?`Idle wipe set to ${IDLE.find(x=>x[0]==+v)[1]}`:'Idle wipe off');return}
+  if((v=g('i'))!=null){if(idleLocked())return;S.idle=+v;S.idleSet=true;S.last=Date.now();draw();toast(+v?`Idle wipe set to ${durStr(+v)}`:'Idle wipe off');return}
   if(e.target.closest('[data-cp]')){navigator.clipboard?.writeText(JSON.stringify(CONFIG,null,2)).then(()=>toast('config.json copied'),()=>toast('Copy was blocked here; select the text instead'));return}
   if(e.target.closest('[data-p]')){power('end');return}
   if((v=g('am'))){const cur=v==='input'?AUD.st.input:outVol();setAudio(v,{muted:!cur.muted});return}
@@ -1027,12 +1038,25 @@ function tick(){
  if(NATIVE)window.slate.idle().then(sec=>{if(S)S.sysIdle=sec});
  if(NATIVE&&d.getSeconds()%10===0)refreshNet();
  if(NATIVE&&d.getSeconds()%5===0&&[...S.wins.values()].some(w=>w.app==='settings'&&w.tab==='print'))refreshPrint();
- if(!S.idle){$('#idle').hidden=true;return}
- // in the shell, typing inside a web page doesn't reach this document, so also use the OS idle time
- const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,S.idle/2),left=Math.ceil(S.idle-el);
- if(left<=0){$('#idle').hidden=true;closeModal();closeMenu();wipe('end');return}
  const b=$('#idle');
- if(el>=S.idle-warn){if(b.hidden)raise();b.hidden=false;b.innerHTML=`<b>Still there?</b> This session will be erased in ${left} s. Move the mouse or press a key to keep it.`}else b.hidden=true;
+ if(RST.end){                                          // IT is restarting this PC: nothing else matters now
+  const left=Math.max(0,Math.ceil((RST.end-Date.now())/1000));
+  if(!left){RST.end=0;b.hidden=true;closeModal();closeMenu();wipe('restart');return}
+  if(b.hidden||!$('#rstNow',b)){raise();b.hidden=false;b.innerHTML=`<b>${esc(RST.by)} from IT is restarting this PC</b> in <span id="rstLeft"></span>. Everything in this session will be erased: copy any files you need to a USB drive now. <button id="rstNow">Restart now</button>`;$('#rstNow').onclick=()=>{RST.end=Date.now()}}
+  $('#rstLeft').textContent=left>=60?`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`:`${left} s`;return}
+ const p=pol();
+ if(p&&p.max){                                         // the longest a session may last, set by IT
+  const left=Math.ceil((S.boot+p.max*1000-Date.now())/1000);
+  if(left<=0){b.hidden=true;closeModal();closeMenu();toast('This session reached the time limit set by IT');wipe('end');return}
+  if(left<=60){if(b.hidden)raise();b.hidden=false;b.innerHTML=`<b>Time's up soon.</b> Your IT team limits sessions to ${durStr(p.max)}. This session will be erased in ${left} s: copy any files you need to a USB drive now.`;return}
+  if(left<=300&&!S.maxWarned){S.maxWarned=true;toast(`This session ends in 5 minutes (IT's limit is ${durStr(p.max)}). Save anything you need to a USB drive.`,15000)}
+ }
+ const idle=idleSecs();
+ if(!idle){b.hidden=true;return}
+ // in the shell, typing inside a web page doesn't reach this document, so also use the OS idle time
+ const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,idle/2),left=Math.ceil(idle-el);
+ if(left<=0){b.hidden=true;closeModal();closeMenu();wipe('end');return}
+ if(el>=idle-warn){if(b.hidden)raise();b.hidden=false;b.innerHTML=`<b>Still there?</b> This session will be erased in ${left} s. Move the mouse or press a key to keep it.`}else b.hidden=true;
 }
 
 /* ---------- dialogs and the stateless flow ---------- */
@@ -1143,7 +1167,8 @@ if(NATIVE){
  sl.onDownloads(list=>{if(S)syncDownloads(list)});
  sl.onToast(m=>{if(S)toast(m)});
  sl.onUsb(onUsbState);sl.usb.state().then(onUsbState);
- sl.onFleet(st=>{FL.st=st;processFleet()});
+ sl.onFleet(st=>{FL.st=st;processFleet();const w=S&&[...S.wins.values()].find(w=>w.app==='settings'&&w.tab==='session');if(w)w.redraw()});
+ sl.onRestart(r=>{RST.by=r.by;RST.end=Date.now()+r.delay*1000;tick()});
  sl.onRemoteAsk(remoteAsk);
  sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});
  sl.onRemoteState(remoteState);

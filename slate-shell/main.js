@@ -890,7 +890,7 @@ const MODEL = [readSys('/sys/class/dmi/id/sys_vendor'), readSys('/sys/class/dmi/
 function fleetState() {
   const now = Date.now() / 1000 + FLEET.skew;                    // server time
   return { enabled: !!FLEET.srv, server: FLEET.srv && FLEET.srv.url, connected: FLEET.connected, error: FLEET.error,
-    messages: FLEET.messages.filter((m) => !m.expires || m.expires > now), links: FLEET.links };
+    messages: FLEET.messages.filter((m) => !m.expires || m.expires > now), links: FLEET.links, policy: FLEET.policy || null };
 }
 function cleanFleet(r) {
   const str = (v, n) => String(v == null ? '' : v).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').slice(0, n);
@@ -900,7 +900,31 @@ function cleanFleet(r) {
   const links = (Array.isArray(r.links) ? r.links : []).slice(0, 12)
     .filter((l) => /^[0-9a-f]{1,16}$/.test(l.id) && webUrl(l.url))
     .map((l) => ({ id: l.id, title: str(l.title, 60), url: str(l.url, 500) }));
-  return { messages, links };
+  // Session rules set on the server: idle wipe (seconds; null = the PC decides), the longest a session
+  // may last (seconds; 0 = no limit), and whether people may change the idle wipe on the PC.
+  const secs = (v, max) => (Number.isFinite(+v) && +v >= 0 ? Math.min(Math.round(+v), max) : 0);
+  const p = r.policy && typeof r.policy === 'object' ? r.policy : null;
+  const policy = p ? { idle: p.idle == null ? null : secs(p.idle, 86400), max: secs(p.max, 7 * 86400), locked: !!p.locked } : null;
+  return { messages, links, policy };
+}
+// ---------- restart from Slate Server ----------
+// IT can restart a PC (or all of them) from the PCs page. The person gets a countdown; when it ends
+// the session is erased and the PC restarts. The PC tells the server it got the request (restartAck in
+// its check-ins) so it isn't repeated. A fallback restarts it even if the desktop doesn't respond.
+const RESTART = { id: null, timer: null };
+function restartFromServer(r) {
+  const id = String(r.id || '');
+  if (!/^[0-9a-f]{8,32}$/.test(id) || RESTART.id === id) return;
+  RESTART.id = id;
+  const delay = Math.max(10, Math.min(600, +r.delay || 60));
+  const by = String(r.by || 'IT').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40);
+  send('it:restart', { delay, by });
+  clearTimeout(RESTART.timer);
+  RESTART.timer = setTimeout(async () => {             // the desktop normally does this itself at 0 s
+    if (!LIVE) return;
+    try { await wipeAll(); } catch (_) {}
+    execFile('systemctl', ['reboot']);
+  }, (delay + 30) * 1000);
 }
 let fleetLast = '';
 async function checkIn(once) {
@@ -914,10 +938,12 @@ async function checkIn(once) {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
         image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
-        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat'], session: FLEET.session,
+        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy'], session: FLEET.session,
+        ...(RESTART.id ? { restartAck: RESTART.id } : {}),
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
       if (r.remote) remoteOffer(r.remote);
+      if (r.restart) restartFromServer(r.restart);
       if (r.chat && r.chat.last > CHAT.n) chatKick();
       if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;
       const ids = new Set(FLEET.messages.map((m) => m.id));

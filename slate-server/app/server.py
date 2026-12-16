@@ -31,7 +31,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -51,7 +51,13 @@ DEFAULT_SETTINGS = {
     "api": "https://api.github.com",      # overridable for testing or a mirror
     "default_image": None,
     "netboot": {"enabled": False, "iface": None, "timeout": 5, "default": "slate"},
+    # Sessions on Slate PCs: idle wipe in seconds (None: each PC decides), the longest a session may
+    # last in seconds (0: no limit), and whether people may change the idle wipe on the PC.
+    "sessions": {"idle": None, "max": 0, "locked": False},
 }
+IDLE_CHOICES = (None, 0, 300, 600, 900, 1800, 3600)
+MAX_CHOICES = (0, 1800, 3600, 7200, 14400, 28800)
+RESTART_DELAY = 60                        # seconds of warning a person gets before IT's restart
 MIN_PASSWORD = 12
 SESSION_HOURS = 8
 
@@ -382,10 +388,24 @@ def active_messages(s, now=None):
     return [m for m in s.get("messages", []) if not m.get("ended") and (not m.get("expires") or m["expires"] > now)]
 
 
+def session_policy(s):
+    p = {**DEFAULT_SETTINGS["sessions"], **(s["settings"].get("sessions") or {})}
+    return {"idle": p["idle"], "max": p["max"], "locked": bool(p["locked"])}
+
+
 def client_payload(s, mac=None):
     offer = remote_offer(mac) if mac else None
     ch = chat_brief(mac) if mac else None
-    return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),"interval": CHECKIN_SECS, "now": time.time(),
+    with lock:
+        rs = restarts.get(mac) if mac else None
+        if rs and (time.time() - rs["at"] > 600 or (rs["acked"] and time.time() - rs["at"] > RESTART_DELAY + 120)):
+            restarts.pop(mac, None)                      # done, or a PC that never answered
+            rs = None
+        elif rs and rs["acked"]:                          # it has it: don't send it again (or after it restarts)
+            rs = None
+    return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),
+            **({"restart": {"id": rs["id"], "by": rs["by"], "delay": RESTART_DELAY}} if rs else {}),
+            "policy": session_policy(s), "interval": CHECKIN_SECS, "now": time.time(),
             "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
             "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
 
@@ -412,7 +432,11 @@ def record_checkin(ip, b):
                  image=clean(b.get("image"), 64), model=clean(b.get("model"), 80), ram_mb=num(b.get("ram_mb"), 10 ** 7),
                  uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
                  seen=[clean(x, 16) for x in seen[:50]],
-                 features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else []) if f in ("remote", "chat")])
+                 features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else [])
+                           if f in ("remote", "chat", "restart", "policy")])
+        ack = clean(b.get("restartAck"), 32)
+        if ack and mac in restarts and restarts[mac]["id"] == ack:
+            restarts[mac]["acked"] = now
         sess = clean(b.get("session"), 32)
         if re.fullmatch(r"[0-9a-f]{16,32}", sess or "") and sess != c.get("session"):
             c["session"] = sess
@@ -503,8 +527,22 @@ def client_list():
     now = time.time()
     with lock:
         out = [{**{k: v for k, v in c.items() if not k.startswith("_")}, "online": now - c["last"] < ONLINE_SECS,
+                "restarting": c["mac"] in restarts and now - restarts[c["mac"]]["at"] < RESTART_DELAY + 120,
                 "remote": remote_for(c["mac"]), "woken": c.get("_woken", 0)} for c in clients.values()]
     return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
+
+
+# ---------------------------------------------------------------- restart from the PCs page
+# A restart request waits here until the PC's next check-in picks it up (within 15 s); the PC then
+# counts down for a minute so the person can save files, erases the session and restarts.
+restarts = {}                               # MAC -> {"id", "by", "at", "acked"}
+
+
+def request_restart(macs, user):
+    now = time.time()
+    with lock:
+        for m in macs:
+            restarts[m] = {"id": secrets.token_hex(8), "by": user, "at": now, "acked": 0}
 
 
 def seen_count(mid):
@@ -1151,6 +1189,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 audit(user, ip, f"Sent Wake-on-LAN to {len(macs)} PC{'s' if len(macs) != 1 else ''}: {', '.join(names[:10])}"
                                 + (" …" if len(names) > 10 else ""))
                 return self.send_json({"ok": True, "woken": len(macs)})
+            if method == "POST" and path == "/api/clients/restart":
+                b = self.body_json()
+                now = time.time()
+                with lock:
+                    online = [k for k, c in clients.items() if now - c["last"] < ONLINE_SECS]
+                    macs = online if b.get("all") else [k for k in [clean(b.get("id"), 17).lower()] if k in online]
+                    old = [k for k in macs if "restart" not in clients[k].get("features", [])]
+                    macs = [k for k in macs if k not in old]
+                    names = [clients[k]["hostname"] or k for k in macs]
+                if not macs:
+                    return self.send_json({"error": ("That PC needs Slate v0.9.0 or newer to be restarted from here" if old else
+                                                     "No online PCs to restart" if b.get("all") else "That PC isn't online")}, 400)
+                request_restart(macs, user)
+                audit(user, ip, f"Restarted {len(macs)} PC{'s' if len(macs) != 1 else ''}: {', '.join(names[:10])}"
+                                + (" …" if len(names) > 10 else ""))
+                return self.send_json({"ok": True, "restarting": len(macs), "skipped": len(old)})
             if method == "GET" and path == "/api/messages":
                 now = time.time()
                 with lock:
@@ -1649,9 +1703,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(b["repo"])):
                     return self.send_json({"error": "Repository should look like owner/name"}, 400)
                 st["repo"] = b["repo"]
+            if "sessions" in b:
+                p = b["sessions"] if isinstance(b["sessions"], dict) else {}
+                idle = p.get("idle")
+                idle = None if idle in (None, "", "pc") else int(idle)
+                mx = int(p.get("max") or 0)
+                if idle not in IDLE_CHOICES or mx not in MAX_CHOICES:
+                    return self.send_json({"error": "Pick one of the listed times"}, 400)
+                if idle is not None and mx and idle >= mx:
+                    return self.send_json({"error": "The idle wipe should be shorter than the longest session"}, 400)
+                st["sessions"] = {"idle": idle, "max": mx, "locked": bool(p.get("locked")) and idle is not None}
             save_state(s)
             prune(st)
-        audit(user, ip, "Changed settings: " + ", ".join(f"{k}={b[k]}" for k in ("channel", "keep", "repo") if k in b))
+        if "sessions" in b:
+            p = st["sessions"]
+            span = lambda v: "off" if not v else f"{v // 3600} h" if v % 3600 == 0 else f"{v // 60} min"
+            audit(user, ip, "Session rules for Slate PCs: idle wipe " + ("set on each PC" if p["idle"] is None else span(p["idle"]))
+                  + (" (locked)" if p["locked"] else "") + ", longest session " + ("no limit" if not p["max"] else span(p["max"])))
+        if any(k in b for k in ("channel", "keep", "repo")):
+            audit(user, ip, "Changed settings: " + ", ".join(f"{k}={b[k]}" for k in ("channel", "keep", "repo") if k in b))
         return self.send_json({"ok": True, "settings": st})
 
 

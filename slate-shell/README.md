@@ -38,6 +38,13 @@ popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the 
 `slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
 While a browser window is in front, notifications appear inside the taskbar strip.
 
+**Rules from Slate Server.** A PC that network-booted from Slate Server takes its session rules from
+the server's check-in replies: an idle wipe (used unless the person picks their own, or always when IT
+locks it, which greys out Settings > Session), and a longest session, warned at 5 minutes and 1 minute.
+IT can also restart the PC from the server's PCs page: Slate shows a one-minute countdown with
+**Restart now**, then erases the session and restarts. If the desktop doesn't respond, the main process
+restarts the PC 30 seconds after the countdown would have ended.
+
 **Display.** Settings > Display lists each screen with its resolutions (one per size, at its highest
 refresh rate; the screen's own is marked recommended) and a size of 100, 125, 150, 175 or 200%, from
 `wlr-randr`. A change asks *Keep these display settings?* and goes back by itself after 15 seconds

@@ -2,6 +2,14 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.8.0
+- **Session rules for Slate PCs** (Settings). Set the idle wipe for every PC (5 minutes to an hour,
+  or off) and the longest a session may last (30 minutes to 8 hours), and choose whether people can
+  change the idle wipe on the PC. PCs pick up changes within 15 seconds. Needs Slate v0.9.0 or newer.
+- **Restart** on the PCs page, and **Restart all online PCs**. The person at the PC gets a one-minute
+  warning (with **Restart now**), then the session is erased and the PC restarts. Needs Slate v0.9.0 or
+  newer.
+
 ## 0.7.0
 - **Backup and restore** (Settings). **Download a backup** saves one file, encrypted with a passphrase
   you choose (AES-256, PBKDF2): settings, sign-in accounts, messages, incident links, the PC list, the

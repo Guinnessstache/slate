@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('slate', {
     seen: (id) => ipcRenderer.send('fleet:seen', id),
   },
   onFleet: (f) => on('fleet', f),
+  onRestart: (f) => on('it:restart', f),          // IT restarts this PC from Slate Server
   // chat with IT (Slate Server)
   chat: {
     state: () => ipcRenderer.invoke('chat:state'),
