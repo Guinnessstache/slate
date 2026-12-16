@@ -75,3 +75,6 @@ wayvnc
 
 # Settings > Display: lists and changes resolutions and size on the wlroots compositor
 wlr-randr
+
+# Digital signage: switches the display off outside the screens-on hours
+wlopm

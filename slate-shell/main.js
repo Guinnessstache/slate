@@ -3,7 +3,7 @@
 // Slate's own apps (Files, Text Editor, Settings…). Web pages open in real Chromium windows,
 // which the labwc window manager stacks above the desktop. slate-toplevels reports those
 // windows so the taskbar can list, switch and minimize them.
-const { app, BrowserWindow, ipcMain, powerMonitor, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, powerMonitor, screen, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -264,7 +264,7 @@ async function wipeAll() {
   if (FLEET.srv) setTimeout(() => checkIn(true).catch(() => {}), 500);      // tell the server now
   if (RMT.cur) await (RMT.cur.state === 'asking' ? remoteAnswer(RMT.cur.id, false, false) : remoteStop(RMT.cur, { state: 'stopped' }));
   await closeBrowser();
-  for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.destroy();
+  for (const w of BrowserWindow.getAllWindows()) if (w !== win && w !== SIGN.win) w.destroy();   // a sign keeps showing
   fs.rmSync(BPROFILE, { recursive: true, force: true });
   for (const f of fs.readdirSync(DL)) fs.rmSync(path.join(DL, f), { recursive: true, force: true });
   dlSig = '';
@@ -914,6 +914,135 @@ function cleanFleet(r) {
   const policy = p ? { idle: p.idle == null ? null : secs(p.idle, 86400), max: secs(p.max, 7 * 86400), locked: !!p.locked } : null;
   return { messages, links, policy };
 }
+// ---------- digital signage ----------
+// Slate Server can make this PC a sign: with each check-in it says which group the PC is in, whether
+// the screen should be on, and the playlist to show now. Slate erases the session, then shows the
+// playlist full-screen in its own window (a separate, in-memory browser profile): web pages load
+// directly; images and videos are downloaded over the pinned connection, checked against their
+// SHA-256, and kept in memory (/tmp) while the PC is a sign. Outside the screens-on hours the display
+// is switched off with wlopm. If the server can't be reached, the sign carries on with what it has.
+const SIGN_CACHE = path.join(os.tmpdir(), 'slate-signage');
+const WLOPM = process.env.SLATE_WLOPM || '/usr/bin/wlopm';
+const SIGN = { cfg: null, rev: '', screen: 'on', list: [], idx: 0, timer: null, win: null, token: 0, status: '' };
+
+function pinnedDownload(srv, urlPath, dest, sha, ms = 30 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    const sock = tls.connect({ host: srv.host, port: srv.port, rejectUnauthorized: false });
+    const part = dest + '.part';
+    const fail = (e) => { clearTimeout(timer); sock.destroy(); fs.rm(part, { force: true }, () => reject(e)); };
+    const timer = setTimeout(() => fail(new Error('timed out')), ms);
+    sock.once('error', fail);
+    sock.once('secureConnect', () => {
+      const fp = String(sock.getPeerCertificate().fingerprint256 || '').replace(/:/g, '').toLowerCase();
+      if (fp !== srv.pin) return fail(new Error("the server's certificate doesn't match the one it was booted with"));
+      const req = http.request({ createConnection: () => sock, method: 'GET', path: urlPath, headers: { Host: srv.host, Connection: 'close' } }, (res) => {
+        if (res.statusCode !== 200) { res.resume(); return fail(new Error(`server answered ${res.statusCode}`)); }
+        const h = require('crypto').createHash('sha256'), out = fs.createWriteStream(part);
+        res.on('data', (c) => h.update(c));
+        res.pipe(out);
+        out.on('finish', () => {
+          clearTimeout(timer);
+          if (h.digest('hex') !== sha) return fail(new Error('the file arrived damaged'));
+          fs.rename(part, dest, (e) => (e ? reject(e) : resolve(dest)));
+        });
+        res.on('error', fail); out.on('error', fail);
+      });
+      req.on('error', fail);
+      req.end();
+    });
+  });
+}
+
+function signApply(sign) {
+  if (!sign) { if (SIGN.cfg) signStop(); return; }
+  if (!/^[0-9a-f]{8}$/.test(String(sign.group)) || !sign.playlist || !Array.isArray(sign.playlist.items)) return;
+  const first = !SIGN.cfg;
+  SIGN.cfg = sign;
+  if (first) {
+    send('signage', { on: true, name: String(sign.name || '').slice(0, 60) });   // the desktop erases its session
+    signWindow();
+  }
+  const screenNow = sign.screen === 'off' ? 'off' : 'on';
+  if (screenNow !== SIGN.screen || first) { SIGN.screen = screenNow; signPower(screenNow); signShow(); }
+  if (sign.playlist.rev !== SIGN.rev || (SIGN.retryAt && Date.now() > SIGN.retryAt)) signLoad(sign.playlist);
+}
+function signStop() {
+  SIGN.token++; clearTimeout(SIGN.timer);
+  Object.assign(SIGN, { cfg: null, rev: '', list: [], idx: 0, screen: 'on' });
+  signPower('on');
+  const w = SIGN.win; SIGN.win = null;
+  if (w && !w.isDestroyed()) w.destroy();
+  fs.rm(SIGN_CACHE, { recursive: true, force: true }, () => {});
+  send('signage', { on: false });
+}
+function signPower(state) {
+  if (fs.existsSync(WLOPM)) execFile(WLOPM, [state === 'off' ? '--off' : '--on', '*'], () => {});
+}
+function signWindow() {
+  if (SIGN.win && !SIGN.win.isDestroyed()) return SIGN.win;
+  const ses = session.fromPartition('slate-signage');            // in memory: nothing survives
+  ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'fullscreen'));
+  ses.removeAllListeners('will-download');
+  ses.on('will-download', (e) => e.preventDefault());
+  const w = new BrowserWindow({
+    fullscreen: true, frame: false, show: true, backgroundColor: '#000000', alwaysOnTop: true, skipTaskbar: true, title: 'Slate signage',
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required', spellcheck: false },
+  });
+  w.setMenu(null);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.on('page-title-updated', (e, t) => { if (t === 'slate-sign:ended' && SIGN.list.length > 1) signNext(); });
+  w.webContents.on('render-process-gone', () => setTimeout(() => SIGN.cfg && signShow(), 3000));
+  w.webContents.on('did-fail-load', (e, code, desc, url, main) => {          // a page that won't load: move on
+    if (main && code !== -3 && SIGN.list.length > 1) { clearTimeout(SIGN.timer); SIGN.timer = setTimeout(signNext, 10000); }
+  });
+  w.on('closed', () => { if (SIGN.win === w) SIGN.win = null; if (SIGN.cfg) setTimeout(() => { if (SIGN.cfg) { signWindow(); signShow(); } }, 2000); });
+  SIGN.win = w;
+  return w;
+}
+const signPage = (q) => pathToFileURL(path.join(__dirname, 'renderer', 'sign.html')).href + '?' + new URLSearchParams(q);
+function signShow() {
+  clearTimeout(SIGN.timer);
+  const w = signWindow();
+  if (SIGN.screen === 'off') return w.loadURL(signPage({ t: 'off' }));
+  if (!SIGN.list.length) return w.loadURL(signPage({ t: 'note', msg: SIGN.status || 'Nothing to show yet', name: SIGN.cfg ? SIGN.cfg.name : '' }));
+  const it = SIGN.list[SIGN.idx % SIGN.list.length], many = SIGN.list.length > 1;
+  if (it.t === 'page') w.loadURL(it.url).catch(() => {});
+  else w.loadURL(signPage({ t: it.t, src: pathToFileURL(it.file).href, fit: it.fit, sound: it.sound ? 1 : 0, loop: many ? 0 : 1 }));
+  if (!many) return;                                    // one item stays on screen (a lone video loops)
+  const secs = it.t === 'video' && !it.secs ? 6 * 3600 : it.secs;   // 0: the video's end moves on
+  SIGN.timer = setTimeout(signNext, Math.max(3, secs) * 1000);
+}
+function signNext() { SIGN.idx = (SIGN.idx + 1) % Math.max(1, SIGN.list.length); signShow(); }
+async function signLoad(pl) {
+  const token = ++SIGN.token;
+  SIGN.rev = pl.rev; SIGN.retryAt = 0;
+  fs.mkdirSync(SIGN_CACHE, { recursive: true });
+  const items = [], need = new Set();
+  let failed = 0;
+  for (const raw of pl.items.slice(0, 200)) {
+    if (raw.t === 'page' && /^https?:\/\//.test(String(raw.url))) { items.push({ t: 'page', url: String(raw.url), secs: +raw.secs || 60 }); continue; }
+    if (!['image', 'video'].includes(raw.t) || !/^[0-9a-f]{64}$/.test(raw.media) || !/^(jpg|png|gif|webp|mp4|webm)$/.test(raw.ext)) continue;
+    const file = path.join(SIGN_CACHE, `${raw.media}.${raw.ext}`);
+    need.add(path.basename(file));
+    if (!fs.existsSync(file)) {
+      SIGN.status = `Downloading ${items.length + 1} of ${pl.items.length}…`;
+      if (!SIGN.list.length) signShow();
+      try { await pinnedDownload(FLEET.srv, `/api/client/media/${raw.media}?id=${encodeURIComponent(FLEET.mac)}`, file, raw.media); }
+      catch (e) { failed++; console.error('signage download', raw.media, e.message); if (token !== SIGN.token) return; continue; }
+    }
+    if (token !== SIGN.token) return;                    // a newer playlist arrived meanwhile
+    items.push({ t: raw.t, file, secs: +raw.secs || 0, fit: raw.fit === 'cover' ? 'cover' : 'contain', sound: !!raw.sound });
+  }
+  if (token !== SIGN.token) return;
+  SIGN.retryAt = failed ? Date.now() + 120000 : 0;      // try missing files again in 2 minutes
+  SIGN.status = items.length ? '' : failed ? "Couldn't download this playlist's files" : 'This playlist is empty';
+  SIGN.list = items; SIGN.idx = 0;
+  signShow();
+  // keep memory down: drop files no playlist here needs any more
+  for (const f of fs.readdirSync(SIGN_CACHE)) if (!need.has(f)) fs.rm(path.join(SIGN_CACHE, f), { force: true }, () => {});
+}
+
 // ---------- restart from Slate Server ----------
 // IT can restart a PC (or all of them) from the PCs page. The person gets a countdown; when it ends
 // the session is erased and the PC restarts. The PC tells the server it got the request (restartAck in
@@ -945,12 +1074,13 @@ async function checkIn(once) {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
         image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
-        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy'], session: FLEET.session,
+        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy', 'signage'], session: FLEET.session,
         ...(RESTART.id ? { restartAck: RESTART.id } : {}),
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
       if (r.remote) remoteOffer(r.remote);
       if (r.restart) restartFromServer(r.restart);
+      signApply(r.sign && typeof r.sign === 'object' ? r.sign : null);
       if (r.chat && r.chat.last > CHAT.n) chatKick();
       if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;
       const ids = new Set(FLEET.messages.map((m) => m.id));

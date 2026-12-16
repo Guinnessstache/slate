@@ -7,6 +7,8 @@ the release's SHA-256), uploading an ISO for offline use, choosing the default i
 log, and network boot (proxy DHCP + TFTP + HTTP, see netboot.py).
 """
 import base64
+import datetime
+import zoneinfo
 import hashlib
 import tempfile
 import zlib
@@ -31,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -405,6 +407,7 @@ def client_payload(s, mac=None):
             rs = None
     return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),
             **({"restart": {"id": rs["id"], "by": rs["by"], "delay": RESTART_DELAY}} if rs else {}),
+            **({"sign": sg} if (sg := sign_for(s, mac) if mac else None) else {}),
             "policy": session_policy(s), "interval": CHECKIN_SECS, "now": time.time(),
             "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
             "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
@@ -434,7 +437,7 @@ def record_checkin(ip, b):
                  uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
                  seen=[clean(x, 16) for x in seen[:50]],
                  features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else [])
-                           if f in ("remote", "chat", "restart", "policy")])
+                           if f in ("remote", "chat", "restart", "policy", "signage")])
         ack = clean(b.get("restartAck"), 32)
         if ack and mac in restarts and restarts[mac]["id"] == ack:
             restarts[mac]["acked"] = now
@@ -465,7 +468,7 @@ def record_checkin(ip, b):
 # Known PCs are saved, so the list (and Wake-on-LAN) survives a server restart. Only what's needed to
 # recognise and wake a PC is kept; messages "seen" and uptime live in memory.
 PCS_FILE = DATA / "pcs.json"
-PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features")
+PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features", "sign")
 pcs_dirty = threading.Event()
 RESTORING = threading.Event()                          # set once a restore has written its files
 
@@ -540,6 +543,148 @@ def client_list():
                 "restarting": c["mac"] in restarts and now - restarts[c["mac"]]["at"] < RESTART_DELAY + 120,
                 "remote": remote_for(c["mac"]), "woken": c.get("_woken", 0)} for c in clients.values()]
     return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
+
+
+# ---------------------------------------------------------------- digital signage
+# A signage group has playlists (web pages, images and videos, each shown for a set time) and a
+# schedule: which playlist plays when, and the hours its screens are on. PCs are assigned to a group on
+# the PCs page. With each check-in a sign gets what it should show right now (this server works out the
+# schedule, in the time zone of the browser that last saved signage), and downloads media it doesn't
+# have yet. Media lives in DATA/signage, named by its SHA-256.
+SIGN_DIR = DATA / "signage"
+SIGN_MAX_BYTES = 4 << 30                   # per file
+SIGN_KEEP_FREE = 2 << 30                   # never fill the disk past this
+SIGN_TYPES = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
+              "mp4": "video/mp4", "webm": "video/webm"}
+HHMM = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+ID8 = re.compile(r"[0-9a-f]{8}")
+SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def sniff_media(head):
+    """The file type from its first bytes (never from its name)."""
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head[4:8] == b"ftyp":
+        return "mp4"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    return None
+
+
+def sign_state(s):
+    sg = s.get("signage") or {}
+    return {"groups": sg.get("groups") or [], "media": sg.get("media") or {}, "tz": sg.get("tz") or "UTC"}
+
+
+def clean_group(g, media, existing_ids):
+    """Check a group from the dashboard. Returns the cleaned group or raises ValueError."""
+    if not isinstance(g, dict):
+        raise ValueError("Not a signage group")
+    gid = str(g.get("id") or "")
+    if not ID8.fullmatch(gid):
+        gid = secrets.token_hex(4)
+    name = clean(g.get("name"), 60).strip()
+    if not name:
+        raise ValueError("Give the group a name")
+    pls, pids = [], set()
+    for pl in (g.get("playlists") or [])[:20]:
+        pid = str(pl.get("id") or "")
+        if not ID8.fullmatch(pid) or pid in pids:
+            pid = secrets.token_hex(4)
+        pids.add(pid)
+        items = []
+        for it in (pl.get("items") or [])[:200]:
+            t = it.get("t")
+            secs = int(it.get("secs") or 0)
+            if t == "page":
+                url = str(it.get("url") or "").strip()
+                if not re.fullmatch(r"https?://[^\s<>\"]{1,2000}", url):
+                    raise ValueError(f"“{url[:60]}” isn't a web address (it should start with https://)")
+                items.append({"t": "page", "url": url, "secs": max(5, min(secs or 60, 86400))})
+            elif t in ("image", "video"):
+                m = str(it.get("media") or "")
+                if m not in media or media[m]["type"] != t:
+                    raise ValueError("A playlist uses a file that isn't in the media library any more")
+                if t == "image":
+                    items.append({"t": "image", "media": m, "secs": max(3, min(secs or 10, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain"})
+                else:                              # 0: play to the end
+                    items.append({"t": "video", "media": m, "secs": max(0, min(secs, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain",
+                                  "sound": bool(it.get("sound"))})
+        pls.append({"id": pid, "name": clean(pl.get("name"), 60).strip() or "Playlist", "items": items})
+    if not pls:
+        raise ValueError("A group needs at least one playlist")
+    default = g.get("default") if g.get("default") in pids else pls[0]["id"]
+    days = lambda v: sorted({int(d) for d in (v if isinstance(v, list) else []) if str(d).isdigit() and 0 <= int(d) <= 6})
+    rules = []
+    for r in (g.get("rules") or [])[:30]:
+        if r.get("playlist") not in pids or not HHMM.fullmatch(str(r.get("start"))) or not HHMM.fullmatch(str(r.get("end"))):
+            raise ValueError("Each timed playlist needs a playlist, a start time and an end time")
+        if r["start"] == r["end"] or not days(r.get("days")):
+            raise ValueError("Each timed playlist needs at least one day, and an end time different from its start")
+        rules.append({"playlist": r["playlist"], "start": r["start"], "end": r["end"], "days": days(r.get("days"))})
+    hours = g.get("hours")
+    if hours:
+        if not HHMM.fullmatch(str(hours.get("start"))) or not HHMM.fullmatch(str(hours.get("end"))) or hours["start"] == hours["end"]:
+            raise ValueError("Screens-on hours need a start and a different end time")
+        hours = {"start": hours["start"], "end": hours["end"], "days": days(hours.get("days"))}
+    return {"id": gid, "name": name, "playlists": pls, "default": default, "rules": rules, "hours": hours or None}
+
+
+def within(start, end, days, wday, mins):
+    """Is this minute of the week inside a daily window? Windows may run past midnight (22:00-06:00)."""
+    s = int(start[:2]) * 60 + int(start[3:])
+    e = int(end[:2]) * 60 + int(end[3:])
+    if s < e:
+        return wday in days and s <= mins < e
+    return (wday in days and mins >= s) or ((wday - 1) % 7 in days and mins < e)
+
+
+def sign_local_now(tz):
+    try:
+        return datetime.datetime.now(zoneinfo.ZoneInfo(tz))
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return datetime.datetime.now(datetime.timezone.utc)
+
+
+def sign_resolve(g, media, tz):
+    """What a sign in this group shows right now."""
+    now = sign_local_now(tz)
+    wday, mins = now.weekday(), now.hour * 60 + now.minute
+    h = g.get("hours")
+    on = not h or within(h["start"], h["end"], h["days"], wday, mins)
+    pid = next((r["playlist"] for r in g.get("rules", []) if within(r["start"], r["end"], r["days"], wday, mins)), g["default"])
+    pl = next((p for p in g["playlists"] if p["id"] == pid), g["playlists"][0])
+    items = []
+    for it in pl["items"]:
+        if it["t"] == "page":
+            items.append(it)
+        elif it.get("media") in media:
+            m = media[it["media"]]
+            items.append({**it, "ext": m["ext"], "size": m["size"]})
+    rev = hashlib.sha256(json.dumps([pl["id"], items], sort_keys=True).encode()).hexdigest()[:16]
+    return {"group": g["id"], "name": g["name"], "screen": "on" if on else "off",
+            "playlist": {"id": pl["id"], "name": pl["name"], "rev": rev, "items": items}}
+
+
+def sign_for(s, mac):
+    with lock:
+        gid = (clients.get(mac) or {}).get("sign")
+    if not gid:
+        return None
+    sg = sign_state(s)
+    g = next((g for g in sg["groups"] if g["id"] == gid), None)
+    return g and sign_resolve(g, sg["media"], sg["tz"])
+
+
+def media_users(sg, sha):
+    return [g["name"] for g in sg["groups"] if any(it.get("media") == sha for p in g["playlists"] for it in p["items"])]
 
 
 # ---------------------------------------------------------------- restart from the PCs page
@@ -1135,6 +1280,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(*remote_report(self.body_json(limit=4096)))
             if method == "POST" and path == "/api/client/tunnel":
                 return self.pc_tunnel()
+            m = re.fullmatch(r"/api/client/media/([0-9a-f]{64})", path)
+            if method == "GET" and m:                       # a sign downloading a file its playlists use
+                mac = clean(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id", [""])[0], 17).lower()
+                sg = sign_state(load_state())
+                with lock:
+                    c = clients.get(mac) or {}
+                    ok = c.get("ip") == ip and any(g["id"] == c.get("sign") and m.group(1) in
+                                                   {it.get("media") for p in g["playlists"] for it in p["items"]} for g in sg["groups"])
+                if not ok or m.group(1) not in sg["media"]:
+                    return self.send_json({"error": "Not found"}, 404)
+                return self.send_media(m.group(1), sg["media"][m.group(1)])
             tok, sess = self.session()
             if not sess:
                 return self.send_json({"error": "Sign in first", "signedIn": False}, 401)
@@ -1199,6 +1355,102 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 audit(user, ip, f"Sent Wake-on-LAN to {len(macs)} PC{'s' if len(macs) != 1 else ''}: {', '.join(names[:10])}"
                                 + (" …" if len(names) > 10 else ""))
                 return self.send_json({"ok": True, "woken": len(macs)})
+            if method == "GET" and path == "/api/signage":
+                sg = sign_state(s)
+                with lock:
+                    now = time.time()
+                    pcs = [{"mac": k, "hostname": c.get("hostname") or k, "sign": c.get("sign"), "online": now - c["last"] < ONLINE_SECS,
+                            "player": "signage" in (c.get("features") or [])} for k, c in clients.items()]
+                SIGN_DIR.mkdir(parents=True, exist_ok=True)
+                return self.send_json({"groups": sg["groups"], "tz": sg["tz"], "pcs": pcs,
+                                       "media": [{"sha": k, **v, "used_by": media_users(sg, k)} for k, v in
+                                                 sorted(sg["media"].items(), key=lambda kv: -kv[1]["added"])],
+                                       "free": shutil.disk_usage(SIGN_DIR).free,
+                                       "now": {g["id"]: sign_resolve(g, sg["media"], sg["tz"]) for g in sg["groups"]}})
+            if method == "POST" and path == "/api/signage/group":
+                b = self.body_json(limit=262144)
+                tz = str(b.get("tz") or "")
+                try:
+                    zoneinfo.ZoneInfo(tz)
+                except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+                    tz = None
+                with lock:
+                    s = load_state()
+                    sg = sign_state(s)
+                    try:
+                        g = clean_group(b.get("group"), sg["media"], [x["id"] for x in sg["groups"]])
+                    except (ValueError, TypeError, AttributeError) as e:
+                        return self.send_json({"error": str(e) if isinstance(e, ValueError) else "That group isn't valid"}, 400)
+                    old = next((i for i, x in enumerate(sg["groups"]) if x["id"] == g["id"]), None)
+                    if old is None and len(sg["groups"]) >= 50:
+                        return self.send_json({"error": "That's the most groups this server keeps (50)"}, 400)
+                    if old is None:
+                        sg["groups"].append(g)
+                    else:
+                        sg["groups"][old] = g
+                    s["signage"] = {**sg, "tz": tz or sg["tz"]}
+                    save_state(s)
+                audit(user, ip, f"{'Changed' if old is not None else 'Made'} signage group {g['name']}")
+                return self.send_json({"ok": True, "group": g})
+            if method == "POST" and path == "/api/signage/group/delete":
+                gid = str(self.body_json().get("id") or "")
+                with lock:
+                    s = load_state()
+                    sg = sign_state(s)
+                    g = next((x for x in sg["groups"] if x["id"] == gid), None)
+                    if not g:
+                        return self.send_json({"error": "No such group"}, 404)
+                    sg["groups"].remove(g)
+                    s["signage"] = sg
+                    save_state(s)
+                    for c in clients.values():
+                        if c.get("sign") == gid:
+                            c["sign"] = None
+                    pcs_dirty.set()
+                audit(user, ip, f"Deleted signage group {g['name']}; its PCs went back to being ordinary PCs")
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/signage/media":
+                return self.media_upload(user, ip)
+            if method == "POST" and path == "/api/signage/media/delete":
+                sha = str(self.body_json().get("sha") or "")
+                with lock:
+                    s = load_state()
+                    sg = sign_state(s)
+                    if sha not in sg["media"]:
+                        return self.send_json({"error": "No such file"}, 404)
+                    users = media_users(sg, sha)
+                    if users:
+                        return self.send_json({"error": "Remove it from the playlists of " + ", ".join(users) + " first"}, 400)
+                    m = sg["media"].pop(sha)
+                    s["signage"] = sg
+                    save_state(s)
+                (SIGN_DIR / f"{sha}.{m['ext']}").unlink(missing_ok=True)
+                audit(user, ip, f"Deleted signage file {m['name']}")
+                return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/signage/media/([0-9a-f]{64})", path)
+            if method == "GET" and m:
+                media = sign_state(s)["media"]
+                if m.group(1) not in media:
+                    return self.send_json({"error": "Not found"}, 404)
+                return self.send_media(m.group(1), media[m.group(1)])
+            if method == "POST" and path == "/api/clients/sign":
+                b = self.body_json()
+                gid = b.get("group") or None
+                groups = {g["id"]: g["name"] for g in sign_state(s)["groups"]}
+                if gid is not None and gid not in groups:
+                    return self.send_json({"error": "No such signage group"}, 400)
+                ids = [clean(x, 17).lower() for x in (b.get("ids") or [])][:MAX_CLIENTS]
+                with lock:
+                    macs = [k for k in ids if k in clients]
+                    for k in macs:
+                        clients[k]["sign"] = gid
+                    names = [clients[k].get("hostname") or k for k in macs]
+                    pcs_dirty.set()
+                if not macs:
+                    return self.send_json({"error": "No such PC"}, 400)
+                audit(user, ip, (f"Made {', '.join(names[:10])} a sign in {groups[gid]}" if gid else
+                                 f"Made {', '.join(names[:10])} an ordinary PC again (no signage)"))
+                return self.send_json({"ok": True})
             if method == "POST" and path == "/api/clients/restart":
                 b = self.body_json()
                 now = time.time()
@@ -1624,6 +1876,68 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not r["done"].wait(REMOTE_ANSWER + 60) and r["state"] == "connecting":
             remote_finish(r, "failed", "The viewer never connected.")
         r["done"].wait()
+
+    def send_media(self, sha, meta):
+        f = SIGN_DIR / f"{sha}.{meta['ext']}"
+        try:
+            fh = f.open("rb")
+        except OSError:
+            return self.send_json({"error": "Not found"}, 404)
+        with fh:
+            self.send_response(200)
+            self.send_header("Content-Type", SIGN_TYPES[meta["ext"]])
+            self.send_header("Content-Length", str(f.stat().st_size))
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")   # named by its hash
+            self.end_headers()
+            shutil.copyfileobj(fh, self.wfile, 1 << 20)
+
+    def media_upload(self, user, ip):
+        """A file for signage, sent as the raw request body; its name comes in X-Name (base64)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            name = clean(base64.b64decode(self.headers.get("X-Name") or "").decode("utf-8", "replace"), 120).strip() or "file"
+        except ValueError:
+            return self.send_json({"error": "Bad upload"}, 400)
+        if not 0 < n <= SIGN_MAX_BYTES:
+            return self.send_json({"error": "Files can be up to 4 GB"}, 400)
+        SIGN_DIR.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(SIGN_DIR).free - n < SIGN_KEEP_FREE:
+            return self.send_json({"error": "There isn't enough free disk space on this server for that file"}, 400)
+        h = hashlib.sha256()
+        tmp = SIGN_DIR / f".up-{secrets.token_hex(6)}"
+        head, left = b"", n
+        try:
+            with tmp.open("wb") as out:
+                while left:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        raise OSError("upload cut short")
+                    if len(head) < 16:
+                        head += chunk[:16]
+                    h.update(chunk)
+                    out.write(chunk)
+                    left -= len(chunk)
+            ext = sniff_media(head)
+            if not ext:
+                raise ValueError("Use a JPEG, PNG, GIF or WebP image, or an MP4 or WebM video")
+            sha = h.hexdigest()
+            tmp.replace(SIGN_DIR / f"{sha}.{ext}")
+        except (OSError, ValueError) as e:
+            tmp.unlink(missing_ok=True)
+            self.close_connection = True
+            return self.send_json({"error": str(e) if isinstance(e, ValueError) else "The upload didn't finish"}, 400)
+        meta = {"name": name, "type": "video" if ext in ("mp4", "webm") else "image", "ext": ext, "size": n, "added": time.time()}
+        with lock:
+            s = load_state()
+            sg = sign_state(s)
+            new = sha not in sg["media"]
+            if new:
+                sg["media"][sha] = meta
+                s["signage"] = sg
+                save_state(s)
+        if new:
+            audit(user, ip, f"Added signage file {name} ({n / 2 ** 20:.1f} MB)")
+        return self.send_json({"ok": True, "sha": sha, **sg["media"][sha]})
 
     def viewer_ws(self, rid):
         """The browser's end: noVNC over a WebSocket, joined to the PC's tunnel."""

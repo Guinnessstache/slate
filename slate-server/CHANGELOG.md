@@ -2,6 +2,17 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.9.0
+- **Digital signage** (new Signage page). Make groups of Slate PCs that show web pages, images and
+  videos full-screen. Each group has playlists (a time per item; videos can play to their end), a
+  schedule (a different playlist at set times and days) and screens-on hours (displays switch off
+  outside them). Upload images and videos to the server's media library. Add a PC to a group and it
+  becomes a sign within 15 seconds, and stays one after restarts until you take it out. Needs Slate
+  v0.10.0 or newer on the PCs.
+- **Remote console in its own window.** The remote dialog has *Open in its own window* (on by
+  default, remembered), so the dashboard stays usable during a session. Closing that window ends it.
+- Builds fall back to Amazon's or Google's mirror of the Debian image when Docker Hub is down.
+
 ## 0.8.1
 - When a PC's session keeps switching between two (two copies of Slate running on one PC, which closed
   its chat with IT each time), the Activity page says so. Slate v0.9.1 prevents the second copy.

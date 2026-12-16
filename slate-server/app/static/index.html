@@ -95,6 +95,33 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 #viewer .vb{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--line)}
 #viewer .vb .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #vScreen{flex:1;min-height:0;position:relative}
+.sgtabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.sgtabs button.on{background:var(--accs);color:var(--acc);border-color:var(--acc)}
+.sgbox{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;display:grid;gap:10px}
+.sgbox h3{margin:0;font-size:15px}
+.sgi{display:grid;grid-template-columns:86px minmax(0,1fr) 110px 120px auto;gap:8px;align-items:center}
+.sgi .k{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase}
+.sgi input[type=number]{width:100%}
+.sgr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sgr .days{display:flex;gap:2px}
+.sgr select,.sgr input[type=time]{width:auto;flex:0 0 auto}
+.sgr>label{display:inline-flex!important;flex:0 0 auto;white-space:nowrap}
+.sgr input[type=radio],.sgr input[type=checkbox],.sgi input[type=checkbox]{width:auto;flex:0 0 auto}
+.sgr>b{margin-right:4px}
+.sgr .days label{display:inline-flex;gap:0;font-weight:500;font-size:12px}
+.sgr .days input{display:none}
+.sgr .days span{padding:5px 7px;border-radius:6px;background:var(--bg3);color:var(--mut);cursor:pointer}
+.sgr .days input:checked+span{background:var(--accs);color:var(--acc)}
+.sgmedia{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.sgm{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg3);display:grid}
+.sgm .th{aspect-ratio:16/9;background:#000 center/contain no-repeat;display:grid;place-items:center;color:var(--mut);font-size:12px}
+.sgm .th video{width:100%;height:100%;object-fit:contain}
+.sgm .meta{padding:8px 10px;display:grid;gap:4px;font-size:13px}
+.sgm .meta b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sgnow{padding:10px 12px;border-radius:10px;background:var(--bg3)}
+label.btn{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-weight:500}
+label.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
 #vMsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mut);pointer-events:none}
 #vMsg b{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
 .notes{margin:10px 0 0;padding:10px 14px;background:var(--bg3);border-radius:10px;font-size:14px}
@@ -145,6 +172,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
       <button data-t="pcs">PCs</button>
       <button data-t="messages">Messages</button>
       <button data-t="chat">Chat</button>
+      <button data-t="signage">Signage</button>
       <button data-t="settings">Settings</button>
       <button data-t="activity">Activity</button>
     </nav>
@@ -221,6 +249,21 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
         <label style="flex:2">Address<input name="url" required placeholder="https://status.example.org"></label>
         <button class="pri">Add link</button>
       </form>
+    </div>
+  </main>
+
+  <main id="pSignage" hidden>
+    <div class="card">
+      <div class="row" style="align-items:center;margin-bottom:4px"><h2 style="margin:0">Signage groups</h2><button id="sgNew">New group</button></div>
+      <p class="mut" style="margin:0 0 12px">A group is a set of Slate PCs that show the same thing full-screen: web pages, images and videos in a playlist, with a schedule. Make a PC a sign by adding it to a group below; it switches within 15 seconds and stays a sign after restarts until you take it out.</p>
+      <div class="sgtabs" id="sgTabs"></div>
+      <div id="sgEdit"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="align-items:center;margin-bottom:4px"><h2 style="margin:0">Media library</h2><label class="btn pri" style="flex:0 0 auto">Upload images or videos<input type="file" id="sgUp" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm" multiple hidden></label></div>
+      <p class="mut" style="margin:0 0 12px">JPEG, PNG, GIF or WebP images and MP4 or WebM videos, up to 4 GB each. Signs download what their playlists use and keep it while they run. <span id="sgFree"></span></p>
+      <div id="sgUpLog"></div>
+      <div class="sgmedia" id="sgMedia"></div>
     </div>
   </main>
 
@@ -322,7 +365,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
   <label class="opt"><input type="radio" name="mode" value="ask" checked><span><b>Ask the person first</b>A box on the PC asks them to allow it. Nothing is shared unless they click Allow. If nobody answers within a minute, it's cancelled.</span></label>
   <label class="opt"><input type="radio" name="mode" value="now"><span><b>Connect now</b>For a PC nobody is using. The screen is shared right away; a red <i>IT is connected · Stop</i> button stays in the PC's taskbar the whole time.</span></label>
   <p class="mut" style="margin:6px 0 0"><small>Either way, the person at the PC can stop it at any time, and it's recorded on the Activity page.</small></p>
-  <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" id="rCancel">Cancel</button><button class="pri" id="rGo">Connect</button></div>
+  <div class="row" style="justify-content:space-between;margin-top:14px"><label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="pop"> Open in its own window</label><span class="row" style="gap:8px"><button type="button" id="rCancel">Cancel</button><button class="pri" id="rGo">Connect</button></span></div>
 </form></div>
 <div id="viewer" hidden>
   <div class="vb"><b id="vHost"></b><span class="badge" id="vKind"></span><span class="grow mut" id="vState"></span><button class="danger" id="vEnd">End session</button></div>
@@ -365,8 +408,8 @@ $('#fPw').onsubmit=async e=>{e.preventDefault();const f=e.target;
 let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
-  for(const p of ['overview','images','netboot','pcs','messages','chat','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
-  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();if(tab==='chat')loadChats();refresh()};
+  for(const p of ['overview','images','netboot','pcs','messages','chat','signage','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();if(tab==='chat')loadChats();if(tab==='signage')loadSign();refresh()};
 
 /* ---- status ---- */
 let ST=null,remote=null,timer=null,UPDATING=false,PAGE_VER=null,UPD=null;
@@ -423,7 +466,7 @@ async function loadPcs(){
   try{const r=await api('clients'),on=r.clients.filter(c=>c.online).length;
     $('#fCount').textContent=`${on} online`;
     $('#fList').innerHTML=r.clients.length?'<tr><th>PC</th><th>Address</th><th>MAC</th><th>Slate</th><th>Memory</th><th>Up for</th><th>Last check-in</th><th></th></tr>'+r.clients.map(c=>`<tr>
-      <td><span class="on-dot ${c.online?'on':''}" title="${c.online?'Online':'Offline'}"></span><b>${esc(c.hostname||'(no name)')}</b>${c.model?`<br><small class="mut" style="margin-left:17px">${esc(c.model)}</small>`:''}</td>
+      <td><span class="on-dot ${c.online?'on':''}" title="${c.online?'Online':'Offline'}"></span><b>${esc(c.hostname||'(no name)')}</b>${c.sign?'<span class="badge def" title="Shows digital signage; see the Signage page">Sign</span>':''}${c.model?`<br><small class="mut" style="margin-left:17px">${esc(c.model)}</small>`:''}</td>
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
       <td>${c.ram_mb?(c.ram_mb/1024).toFixed(1)+' GB':'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
@@ -523,11 +566,21 @@ function openRemoteDlg(mac,host,control){
   RDLG={mac,host,control};
   $('#rTitle').textContent=`${control?'Control':'View'} ${host||mac}`;
   $('#rSub').textContent=control?'You will see the screen and can use its mouse and keyboard.':'You will see the screen only. Your mouse and keyboard do nothing on the PC.';
-  $('#fRemote').mode.value='ask';$('#rDlg').hidden=false;$('#rGo').focus();
+  $('#fRemote').mode.value='ask';$('#fRemote').pop.checked=popPref();$('#rDlg').hidden=false;$('#rGo').focus();
 }
 $('#rCancel').onclick=()=>{$('#rDlg').hidden=true};
-$('#fRemote').onsubmit=async e=>{e.preventDefault();const d=RDLG,mode=e.target.mode.value;$('#rDlg').hidden=true;
-  try{const r=await api('remote',{mac:d.mac,mode,control:d.control});startViewer(r,d)}catch(err){toast(err.message)}};
+// The console can open in its own browser window, so the dashboard stays free while it's on. The
+// window is opened right away (browsers only allow that straight after a click), then pointed at the
+// session once the server has made it. Closing that window ends the session.
+const popPref=()=>{try{return localStorage.getItem('slate.popout')!=='0'}catch(_){return true}};
+$('#fRemote').onsubmit=async e=>{e.preventDefault();const d=RDLG,mode=e.target.mode.value,pop=e.target.pop.checked;$('#rDlg').hidden=true;
+  try{localStorage.setItem('slate.popout',pop?'1':'0')}catch(_){}
+  const w=pop?window.open('','slate-remote-'+d.mac.replace(/:/g,''),'popup,width=1280,height=820'):null;
+  if(w)w.document.title=`Connecting to ${d.host||d.mac}…`;
+  try{const r=await api('remote',{mac:d.mac,mode,control:d.control});
+    if(w&&!w.closed){w.location=`/#remote=${r.id}&host=${encodeURIComponent(d.host||d.mac)}&control=${d.control?1:0}&mode=${encodeURIComponent(r.mode||mode)}&msg=${encodeURIComponent(r.message||'')}`;w.focus();toast(`The console for ${d.host||d.mac} opened in its own window`);loadPcs()}
+    else{if(pop)toast("Your browser blocked the new window, so the console opened here");startViewer(r,d)}}
+  catch(err){if(w)w.close();toast(err.message)}};
 async function startViewer(r,d){
   RS={id:r.id,rfb:null,poll:null,live:false};
   $('#vHost').textContent=d.host||d.mac;$('#vKind').textContent=d.control?'Control':'View only';
@@ -556,11 +609,112 @@ function viewerEnded(msg){
   try{RS.rfb?.disconnect()}catch(e){}
   for(const c of [...$('#vScreen').children])if(c.id!=='vMsg')c.remove();
   $('#vMsg').hidden=false;$('#vMsg').innerHTML=`<div><b>Session ended</b>${esc(msg||'')}</div>`;
-  $('#vState').textContent='';$('#vEnd').textContent='Close';RS.ended=true;loadPcs();
+  $('#vState').textContent='';$('#vEnd').textContent='Close';RS.ended=true;if(!POP)loadPcs();
 }
 $('#vEnd').onclick=async()=>{if(!RS)return;
   if(!RS.ended){try{await api('remote/'+RS.id+'/end',{})}catch(e){}viewerEnded('You ended the session.')}
+  else if(POP)window.close();
   else{$('#viewer').hidden=true;$('#vEnd').textContent='End session';RS=null}};
+
+
+/* ---- digital signage ---- */
+const SG={d:null,sel:null,edit:null,dirty:false};
+const DAYN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch(_){return 'UTC'}})();
+const sgId=()=>[...crypto.getRandomValues(new Uint8Array(4))].map(b=>b.toString(16).padStart(2,'0')).join('');
+async function loadSign(keep){
+  try{SG.d=await api('signage')}catch(e){$('#sgEdit').innerHTML=`<p class="err">${esc(e.message)}</p>`;return}
+  if(!keep||!SG.edit){const g=SG.d.groups.find(g=>g.id===SG.sel)||SG.d.groups[0];SG.sel=g?g.id:null;SG.edit=g?structuredClone(g):null;SG.dirty=false}
+  drawSign();
+}
+function newGroup(){const pid=sgId();return{id:sgId(),name:'',playlists:[{id:pid,name:'Main',items:[]}],default:pid,rules:[],hours:null,_new:true}}
+$('#sgNew').onclick=()=>{if(SG.dirty&&!confirm('Discard the changes to this group?'))return;SG.edit=newGroup();SG.sel=SG.edit.id;SG.dirty=true;drawSign();$('#sgEdit [data-f=name]')?.focus()};
+function mediaOpts(type,sel){return SG.d.media.filter(m=>m.type===type).map(m=>`<option value="${m.sha}"${m.sha===sel?' selected':''}>${esc(m.name)}</option>`).join('')}
+function daysHtml(days,path){return `<span class="days">${DAYN.map((d,i)=>`<label><input type="checkbox" data-day="${i}" data-p="${path}"${days.includes(i)?' checked':''}><span>${d}</span></label>`).join('')}</span>`}
+function drawSign(){
+  const d=SG.d,g=SG.edit;
+  $('#sgTabs').innerHTML=d.groups.map(x=>`<button data-sg="${x.id}" class="${x.id===SG.sel?'on':''}">${esc(x.name)}</button>`).join('')+(g&&g._new?`<button class="on">New group</button>`:'')||'';
+  $('#sgFree').textContent=`${mb(d.free)} free on this server.`;
+  $('#sgMedia').innerHTML=d.media.length?d.media.map(m=>`<div class="sgm"><div class="th"${m.type==='image'?` style="background-image:url('/api/signage/media/${m.sha}')"`:''}>${m.type==='video'?`<video src="/api/signage/media/${m.sha}" muted preload="metadata"></video>`:''}</div>
+    <div class="meta"><b title="${esc(m.name)}">${esc(m.name)}</b><span class="mut">${m.type==='video'?'Video':'Image'} · ${mb(m.size)}</span><span class="mut">${m.used_by.length?'In '+esc(m.used_by.join(', ')):'Not in a playlist'}</span>
+    <div><button data-sgdel="${m.sha}" data-name="${esc(m.name)}"${m.used_by.length?' disabled title="Remove it from its playlists first"':''}>Delete</button></div></div></div>`).join(''):'<p class="mut">No files yet.</p>';
+  if(!g){$('#sgEdit').innerHTML='<p class="mut">No signage groups yet. Click <b>New group</b> to make one.</p>';return}
+  const now=d.now[g.id],pls=g.playlists,plOpt=sel=>pls.map(p=>`<option value="${p.id}"${p.id===sel?' selected':''}>${esc(p.name)}</option>`).join('');
+  const members=d.pcs.filter(p=>p.sign===g.id),others=d.pcs.filter(p=>p.sign!==g.id);
+  $('#sgEdit').innerHTML=`
+  <div class="row"><label>Group name<input data-f="name" value="${esc(g.name)}" maxlength="60" placeholder="Lobby screens"></label></div>
+  ${now&&!g._new?`<div class="sgnow">${now.screen==='off'?'<b>Screens off now</b> (outside the screens-on hours)':`<b>Showing now:</b> ${esc(now.name&&now.playlist.name)} · ${now.playlist.items.length} item${now.playlist.items.length==1?'':'s'}`}</div>`:''}
+  ${pls.map((pl,i)=>`<div class="sgbox"><div class="row" style="align-items:center"><label>Playlist<input data-pl="${i}" data-f="plname" value="${esc(pl.name)}" maxlength="60"></label>${pls.length>1?`<button data-pldel="${i}">Remove playlist</button>`:''}</div>
+    ${pl.items.length?pl.items.map((it,j)=>`<div class="sgi"><span class="k">${it.t==='page'?'Web page':it.t==='image'?'Image':'Video'}</span>
+      ${it.t==='page'?`<input data-pl="${i}" data-it="${j}" data-f="url" value="${esc(it.url)}" placeholder="https://…">`:`<select data-pl="${i}" data-it="${j}" data-f="media">${mediaOpts(it.t,it.media)||'<option value="">Upload one below first</option>'}</select>`}
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400" title="${it.t==='video'?'0 plays the video to its end':'How long it stays on screen'}"><input type="number" min="0" max="86400" data-pl="${i}" data-it="${j}" data-f="secs" value="${it.secs}"> s</label>
+      ${it.t==='page'?'<span class="mut" style="font-size:12px">Shown as a full-screen page</span>':`<span class="sgr"><select data-pl="${i}" data-it="${j}" data-f="fit"><option value="contain"${it.fit!=='cover'?' selected':''}>Fit</option><option value="cover"${it.fit==='cover'?' selected':''}>Fill</option></select>${it.t==='video'?`<label style="display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" data-pl="${i}" data-it="${j}" data-f="sound"${it.sound?' checked':''}>Sound</label>`:''}</span>`}
+      <span class="sgr"><button data-mv="${i},${j},-1" title="Earlier"${j?'':' disabled'}>↑</button><button data-mv="${i},${j},1" title="Later"${j<pl.items.length-1?'':' disabled'}>↓</button><button data-itdel="${i},${j}" title="Remove">✕</button></span></div>`).join(''):'<p class="mut" style="margin:0">Empty. Add a web page, an image or a video.</p>'}
+    <div class="sgr"><button data-add="${i},page">+ Web page</button><button data-add="${i},image">+ Image</button><button data-add="${i},video">+ Video</button></div>
+    <small class="mut">One item stays on screen for good. With several, each shows for its seconds, then the next; a video with 0 seconds plays to its end.</small></div>`).join('')}
+  <div><button data-pladd>+ Playlist</button></div>
+  <div class="sgbox"><h3>Schedule</h3>
+    <div class="sgr">Normally play <select data-f="default">${plOpt(g.default)}</select></div>
+    ${g.rules.map((r,k)=>`<div class="sgr">Play <select data-r="${k}" data-f="playlist">${plOpt(r.playlist)}</select> from <input type="time" data-r="${k}" data-f="start" value="${r.start}"> to <input type="time" data-r="${k}" data-f="end" value="${r.end}"> on ${daysHtml(r.days,'r'+k)} <button data-rdel="${k}">✕</button></div>`).join('')}
+    <div><button data-radd${pls.length<2?' disabled title="Add a second playlist first"':''}>+ Play a different playlist at certain times</button></div>
+    <div class="sgr"><label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="sghours" value="always"${g.hours?'':' checked'}>Screens always on</label>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="sghours" value="set"${g.hours?' checked':''}>Screens on only</label>
+      ${g.hours?`from <input type="time" data-h="start" value="${g.hours.start}"> to <input type="time" data-h="end" value="${g.hours.end}"> on ${daysHtml(g.hours.days,'h')}`:''}</div>
+    <small class="mut">Times are in ${esc(TZ)} (this browser's time zone). Outside the screens-on hours the displays are switched off.</small></div>
+  <div class="sgbox"><h3>Signs in this group</h3>
+    ${members.length?members.map(p=>`<div class="sgr"><b>${esc(p.hostname)}</b>${p.online?'<span class="badge ok">Online</span>':'<span class="badge">Offline</span>'}${p.player?'':'<span class="badge warn" title="Signage needs Slate v0.10.0 or newer on the PC">Needs Slate v0.10.0</span>'}<button data-unsign="${esc(p.mac)}">Take out</button></div>`).join(''):'<p class="mut" style="margin:0">No PCs yet.</p>'}
+    ${g._new?'<small class="mut">Save the group first, then add PCs.</small>':others.length?`<div class="sgr"><select id="sgAddPc">${others.map(p=>`<option value="${esc(p.mac)}">${esc(p.hostname)}${p.sign?' (in another group)':''}${p.online?'':' (offline)'}</option>`).join('')}</select><button id="sgAddPcGo">Make it a sign</button></div>`:''}</div>
+  <div class="row" style="justify-content:flex-end"><span class="err" id="sgErr" style="flex:1 1 auto"></span>${g._new?'':'<button class="danger" id="sgDel">Delete group</button>'}<button class="pri" id="sgSave">Save</button></div>`;
+}
+const touch=()=>{SG.dirty=true};
+$('#sgEdit').oninput=e=>{const t=e.target,g=SG.edit,f=t.dataset.f;if(!g||!(f||t.dataset.day!=null||t.dataset.h||t.name==='sghours'))return;touch();
+  if(t.dataset.day!=null){const p=t.dataset.p,arr=p==='h'?g.hours.days:g.rules[+p.slice(1)].days,dd=+t.dataset.day;const i=arr.indexOf(dd);if(t.checked&&i<0)arr.push(dd);if(!t.checked&&i>=0)arr.splice(i,1);arr.sort();return}
+  if(t.name==='sghours'){g.hours=t.value==='set'?{start:'07:00',end:'19:00',days:[0,1,2,3,4]}:null;drawSign();return}
+  if(t.dataset.h){g.hours[t.dataset.h]=t.value;return}
+  if(t.dataset.r!=null){g.rules[+t.dataset.r][f]=t.value;return}
+  if(f==='name'){g.name=t.value;return}
+  if(f==='default'){g.default=t.value;return}
+  const pl=g.playlists[+t.dataset.pl];
+  if(f==='plname'){pl.name=t.value;return}
+  const it=pl.items[+t.dataset.it];
+  it[f]=f==='secs'?+t.value:f==='sound'?t.checked:t.value};
+$('#sgEdit').onchange=$('#sgEdit').oninput;
+$('#sgTabs').onclick=e=>{const b=e.target.closest('[data-sg]');if(!b)return;if(SG.dirty&&!confirm('Discard the changes to this group?'))return;
+  SG.sel=b.dataset.sg;SG.edit=structuredClone(SG.d.groups.find(g=>g.id===SG.sel));SG.dirty=false;drawSign()};
+$('#pSignage').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const g=SG.edit,ds=b.dataset;
+  const nums=v=>v.split(',').map(x=>isNaN(+x)?x:+x);
+  if(ds.add){const[i,t]=nums(ds.add),m=SG.d.media.find(m=>m.type===t);if(t!=='page'&&!m){toast(`Upload ${t==='image'?'an image':'a video'} to the media library first`);return}
+    g.playlists[i].items.push(t==='page'?{t,url:'https://',secs:60}:{t,media:m.sha,secs:t==='video'?0:10,fit:'contain',sound:false});touch();drawSign()}
+  else if(ds.itdel){const[i,j]=nums(ds.itdel);g.playlists[i].items.splice(j,1);touch();drawSign()}
+  else if(ds.mv){const[i,j,dir]=nums(ds.mv),a=g.playlists[i].items;[a[j],a[j+dir]]=[a[j+dir],a[j]];touch();drawSign()}
+  else if(ds.pladd!=null){g.playlists.push({id:sgId(),name:'Playlist '+(g.playlists.length+1),items:[]});touch();drawSign()}
+  else if(ds.pldel){const i=+ds.pldel,id=g.playlists[i].id;g.playlists.splice(i,1);g.rules=g.rules.filter(r=>r.playlist!==id);if(g.default===id)g.default=g.playlists[0].id;touch();drawSign()}
+  else if(ds.radd!=null){g.rules.push({playlist:g.playlists.find(p=>p.id!==g.default)?.id||g.default,start:'06:00',end:'11:00',days:[0,1,2,3,4]});touch();drawSign()}
+  else if(ds.rdel){g.rules.splice(+ds.rdel,1);touch();drawSign()}
+  else if(b.id==='sgSave'){
+    const items=g.playlists.flatMap(p=>p.items);
+    if(items.some(it=>it.t!=='page'&&!it.media)){$('#sgErr').textContent='Pick a file for every image and video';return}
+    try{const r=await api('signage/group',{group:{...g,_new:undefined},tz:TZ});SG.sel=r.group.id;SG.edit=null;toast('Saved. Signs in this group update within 15 seconds.');loadSign()}
+    catch(err){$('#sgErr').textContent=err.message}}
+  else if(b.id==='sgDel'){if(!confirm(`Delete the group ${g.name}? Its PCs go back to being ordinary Slate PCs.`))return;
+    try{await api('signage/group/delete',{id:g.id});SG.sel=null;SG.edit=null;toast('Group deleted');loadSign()}catch(err){toast(err.message)}}
+  else if(b.id==='sgAddPcGo'){if(SG.dirty){toast('Save your changes first');return}const mac=$('#sgAddPc').value,pc=SG.d.pcs.find(p=>p.mac===mac);
+    if(pc.sign&&!confirm(`${pc.hostname} is a sign in another group. Move it to ${g.name}?`))return;
+    if(!pc.sign&&!confirm(`Make ${pc.hostname} a sign? Its session is erased and it shows ${g.name} full-screen within 15 seconds.`))return;
+    try{await api('clients/sign',{ids:[mac],group:g.id});toast(`${pc.hostname} is now a sign`);loadSign(true)}catch(err){toast(err.message)}}
+  else if(ds.unsign){const pc=SG.d.pcs.find(p=>p.mac===ds.unsign);if(!confirm(`Take ${pc.hostname} out of ${g.name}? It goes back to being an ordinary Slate PC.`))return;
+    try{await api('clients/sign',{ids:[ds.unsign],group:null});toast(`${pc.hostname} is an ordinary PC again`);loadSign(true)}catch(err){toast(err.message)}}
+  else if(ds.sgdel){if(!confirm(`Delete ${ds.name} from the media library?`))return;try{await api('signage/media/delete',{sha:ds.sgdel});loadSign(true)}catch(err){toast(err.message)}}
+};
+$('#sgUp').onchange=async e=>{const files=[...e.target.files];e.target.value='';
+  for(const f of files){const row=document.createElement('div');row.className='job';row.innerHTML=`<div class="top"><b>${esc(f.name)}</b><span class="mut">${mb(f.size)}</span></div><div class="bar"><i style="width:0"></i></div>`;$('#sgUpLog').append(row);
+    try{await new Promise((ok,bad)=>{const x=new XMLHttpRequest();x.open('POST','/api/signage/media');x.setRequestHeader('X-Slate','1');
+      x.setRequestHeader('X-Name',btoa(String.fromCharCode(...new TextEncoder().encode(f.name))));
+      x.upload.onprogress=p=>{if(p.lengthComputable)row.querySelector('i').style.width=(100*p.loaded/p.total)+'%'};
+      x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}x.status===200?ok(j):bad(new Error(j.error||'Error '+x.status))};x.onerror=()=>bad(new Error('The upload failed'));x.send(f)});
+      row.remove()}
+    catch(err){row.querySelector('.bar').outerHTML=`<span class="err">${esc(err.message)}</span>`}}
+  loadSign(true)};
 
 /* ---- backup and restore ---- */
 $('#fBak').onsubmit=async e=>{e.preventDefault();const f=e.target;
@@ -725,7 +879,14 @@ async function loadAudit(){try{const r=await api('audit');
 
 /* ---- start ---- */
 async function start(){show('vApp');await refresh();fillSettings()}
-(async()=>{try{const me=await api('me');if(me.mustChange)show('vChange');else start()}catch(e){/* api() showed the sign-in page */}})();
+// A console window opened from the dashboard (#remote=…) shows only the remote screen.
+const POP=(()=>{const h=new URLSearchParams(location.hash.slice(1));const id=h.get('remote');
+  return id&&/^[0-9a-f]{16}$/.test(id)?{id,host:h.get('host')||'',control:h.get('control')==='1',mode:h.get('mode')||'',msg:h.get('msg')||'Connecting'}:null})();
+if(POP){
+  document.body.classList.add('popout');document.title=`${POP.control?'Control':'View'} ${POP.host} · Slate Server`;
+  history.replaceState(null,'','/');
+  startViewer({id:POP.id,mode:POP.mode,message:POP.msg},{host:POP.host,control:POP.control});
+}else(async()=>{try{const me=await api('me');if(me.mustChange)show('vChange');else start()}catch(e){/* api() showed the sign-in page */}})();
 </script>
 </body>
 </html>

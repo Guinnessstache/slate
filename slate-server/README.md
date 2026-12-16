@@ -170,6 +170,28 @@ That's where the **When a PC network-boots** setting on the Network boot page co
 So PCs can be set to network-boot first permanently and still start Windows normally; on an incident
 day, switch to **Start Slate** and every PC that restarts, or that you wake, comes up in Slate.
 
+## Digital signage
+
+The **Signage** page turns Slate PCs into signs. A **group** is a set of PCs that show the same thing:
+
+- **Playlists** of web pages, images and videos. Each item has a time on screen; a video set to 0
+  seconds plays to its end. One item stays up for good (a lone video loops). Images and videos can
+  *Fit* (letterboxed) or *Fill* (cropped); videos can play with sound.
+- **Schedule**: the playlist it normally plays, plus *play a different playlist at certain times*
+  (for example a breakfast menu 6:00–11:00 on weekdays). Windows can run past midnight.
+- **Screens-on hours**: outside them the display is switched off (DPMS, via `wlopm`) and comes back
+  on at the start of the next window.
+
+Times are in the time zone of the browser that last saved signage. The **media library** takes JPEG,
+PNG, GIF and WebP images and MP4 and WebM videos up to 4 GB each; the type is checked from the file's
+contents, and files are stored in `/var/lib/slate-server/signage` by their SHA-256. Add a PC under
+*Signs in this group*: within 15 seconds its session is erased and the playlist plays full-screen. It
+stays a sign after restarts (this server remembers the group) until you take it out. The PC downloads
+the files its current playlist uses over its pinned HTTPS connection, checks each one's SHA-256, and
+keeps them in memory; if the server goes down it carries on with what it has. Web pages are shown in a
+separate in-memory browser profile with downloads and pop-ups blocked. Backups include the groups but
+not the media files: after a restore, upload them again. Signage needs Slate v0.10.0 or newer.
+
 ## Session rules and restarting PCs
 
 Settings > **Sessions on Slate PCs** sets, for every Slate PC that checks in:
@@ -408,6 +430,19 @@ Not tested yet: many PCs at once, and how it feels over a slow or busy network.
   levels were refused. **Seen on** counted the PCs that had shown the message.
 
 Not tested yet: real PCs (needs a Slate v0.5.0 image), and many PCs at once.
+
+## Tested (signage, pop-out console)
+
+A real Slate Server, the dashboard in Chromium (time zone America/New_York) and the Slate desktop as
+the PC. Uploads: two PNGs and an MP4 were accepted and an HTML file was refused. A group with an
+image (4 s), a web page (5 s) and a video (to its end), plus a second playlist: adding the PC made it a
+sign within 4 seconds, its session was erased underneath, and it went image, page, video, image…
+on time. A timed rule for the current hour switched it to the second playlist within one check-in;
+screens-on hours that excluded now turned the display off (`wlopm` reported off) and back on when
+removed; taking the PC out closed the player and gave the desktop back. Every change is on the
+Activity page. Remote console: with *Open in its own window* the session ran in a second window while
+the dashboard showed other pages, closing the window ended the session on the PC, and unticked it
+opened in the tab as before (and remembered that).
 
 ## Tested (session rules, restart)
 

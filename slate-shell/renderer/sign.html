@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; media-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Slate signage</title>
+<!-- One item of a Slate signage playlist: an image, a video, a black screen (display off) or a note.
+     Slate's main process loads it with the item in the query string. A video that ends sets the
+     title to "slate-sign:ended", which tells the player to move on. -->
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+  img,video{position:fixed;inset:0;width:100%;height:100%;animation:in .6s ease both}
+  @keyframes in{from{opacity:0}to{opacity:1}}
+  .note{position:fixed;inset:0;display:grid;place-items:center;color:#8b8f98;font:500 2.2vw system-ui,sans-serif;text-align:center}
+  .note b{display:block;color:#e6e7ea;font-size:3vw;margin-bottom:.6em}
+</style>
+</head>
+<body>
+<script>
+'use strict';
+const q = new URLSearchParams(location.search), t = q.get('t'), src = q.get('src') || '';
+const fit = q.get('fit') === 'cover' ? 'cover' : 'contain';
+if ((t === 'image' || t === 'video') && src.startsWith('file:')) {
+  const el = document.createElement(t === 'image' ? 'img' : 'video');
+  el.src = src; el.style.objectFit = fit;
+  if (t === 'video') {
+    el.autoplay = true; el.playsInline = true; el.muted = q.get('sound') !== '1'; el.loop = q.get('loop') === '1';
+    el.addEventListener('ended', () => { document.title = 'slate-sign:ended'; });
+    el.addEventListener('error', () => { document.title = 'slate-sign:ended'; });
+    el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });   // no sound device: play muted
+  }
+  document.body.append(el);
+} else if (t === 'note') {
+  const d = document.createElement('div'); d.className = 'note';
+  const b = document.createElement('b'); b.textContent = q.get('name') || 'Slate signage';
+  d.append(b, document.createTextNode(q.get('msg') || ''));
+  document.body.append(d);
+}
+// t=off: stays black (the display is also switched off)
+</script>
+</body>
+</html>

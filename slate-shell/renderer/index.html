@@ -455,6 +455,7 @@ const idleLocked=()=>!!(pol()&&pol().locked&&pol().idle!=null);
 function idleSecs(){const p=pol();return p&&p.idle!=null&&(p.locked||!S.idleSet)?p.idle:S.idle}
 function durStr(sec){if(sec<60)return`${sec} sec`;const m=Math.round(sec/60);if(m<60)return`${m} min`;const h=Math.floor(m/60),r=m%60;return`${h} hour${h==1?'':'s'}${r?` ${r} min`:''}`}
 const RST={end:0,by:'',iv:null};
+let SIGNON=false;                                      // a sign: the player window covers the desktop
 const flMsgs=()=>FL.st?.messages||[],flLinks=()=>FL.st?.links||[];
 const LVL={info:'Info',warning:'Warning',urgent:'Urgent'};
 function processFleet(){
@@ -1039,6 +1040,7 @@ function tick(){
  if(NATIVE&&d.getSeconds()%10===0)refreshNet();
  if(NATIVE&&d.getSeconds()%5===0&&[...S.wins.values()].some(w=>w.app==='settings'&&w.tab==='print'))refreshPrint();
  const b=$('#idle');
+ if(SIGNON&&!RST.end){b.hidden=true;return}            // signs don't idle out or time out
  if(RST.end){                                          // IT is restarting this PC: nothing else matters now
   const left=Math.max(0,Math.ceil((RST.end-Date.now())/1000));
   if(!left){RST.end=0;b.hidden=true;closeModal();closeMenu();wipe('restart');return}
@@ -1168,6 +1170,9 @@ if(NATIVE){
  sl.onToast(m=>{if(S)toast(m)});
  sl.onUsb(onUsbState);sl.usb.state().then(onUsbState);
  sl.onFleet(st=>{FL.st=st;processFleet();const w=S&&[...S.wins.values()].find(w=>w.app==='settings'&&w.tab==='session');if(w)w.redraw()});
+ sl.onSignage(r=>{const was=SIGNON;SIGNON=!!r.on;
+  if(SIGNON&&!was){closeModal();closeMenu();wipe('end')}             // a fresh, empty session under the sign
+  else if(!SIGNON&&was){toast('This PC is an ordinary Slate PC again')}});
  sl.onRestart(r=>{RST.by=r.by;RST.end=Date.now()+r.delay*1000;tick()});
  sl.onRemoteAsk(remoteAsk);
  sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});

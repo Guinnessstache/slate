@@ -38,6 +38,14 @@ popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the 
 `slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
 While a browser window is in front, notifications appear inside the taskbar strip.
 
+**Signage.** When Slate Server puts the PC in a signage group, Slate erases the session and opens a
+full-screen player window over the desktop, in its own in-memory browser profile. Web pages load
+directly; images and videos are downloaded over the pinned connection, checked against their SHA-256,
+kept in `/tmp`, and shown by `renderer/sign.html`. Each check-in says what to play now and whether the
+screen is on; outside the screens-on hours the display is switched off with `wlopm`. Idle wipe and
+session limits don't apply to a sign. When the server takes the PC out of its group, the player
+closes, the screen comes back on and the desktop is an ordinary Slate PC again.
+
 **Rules from Slate Server.** A PC that network-booted from Slate Server takes its session rules from
 the server's check-in replies: an idle wipe (used unless the person picks their own, or always when IT
 locks it, which greys out Settings > Session), and a longest session, warned at 5 minutes and 1 minute.
