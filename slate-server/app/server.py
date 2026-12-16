@@ -8,6 +8,8 @@ log, and network boot (proxy DHCP + TFTP + HTTP, see netboot.py).
 """
 import base64
 import hashlib
+import tempfile
+import zlib
 import hmac
 import http.server
 import ipaddress
@@ -29,7 +31,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -71,6 +73,8 @@ def load_state():
 
 
 def save_state(s):
+    if "RESTORING" in globals() and RESTORING.is_set():   # a restore has written state.json; don't undo it
+        return
     tmp = STATE.with_suffix(".tmp")
     tmp.write_text(json.dumps(s, indent=2))
     os.chmod(tmp, 0o600)
@@ -429,6 +433,7 @@ def record_checkin(ip, b):
 PCS_FILE = DATA / "pcs.json"
 PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features")
 pcs_dirty = threading.Event()
+RESTORING = threading.Event()                          # set once a restore has written its files
 
 
 def load_pcs():
@@ -449,6 +454,8 @@ def pcs_saver():
         time.sleep(5)                                  # batch a burst of check-ins into one write
         pcs_dirty.clear()
         with lock:
+            if RESTORING.is_set():                     # a restore wrote the PC list; leave it for the restart
+                continue
             data = {m: {**{k: c.get(k) for k in PC_KEEP}, "ram_mb": c.get("ram_mb", 0)} for m, c in clients.items()}
         tmp = PCS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(data))
@@ -595,6 +602,132 @@ def chat_from_pc(b):
     if new_chat:
         audit(f"the person at {c.get('hostname') or mac}", c.get("ip"), f"Started a chat with IT from {c.get('hostname') or mac}")
     return out, 200
+
+
+# ---------------------------------------------------------------- backup and restore
+# A backup is everything needed to bring this server back on a fresh install: settings, sign-in
+# accounts (password hashes), messages, links, the PC list, the activity log, and the HTTPS
+# certificate and key (so PCs and browsers keep trusting it). Slate images aren't included; they're
+# downloaded again. The file is compressed, then encrypted with AES-256 by openssl with a passphrase
+# (PBKDF2, 600,000 rounds); the passphrase reaches openssl through a pipe, never a command line.
+BACKUP_MAGIC = b"SLATE-SERVER-BACKUP 1\n"
+BACKUP_FORMAT = 1
+
+
+def openssl_crypt(data, passphrase, decrypt):
+    r, w = os.pipe()
+    os.write(w, passphrase.encode() + b"\n")
+    os.close(w)
+    try:
+        p = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-md", "sha256",
+                            *(["-d"] if decrypt else ["-salt"]), "-pass", f"fd:{r}"],
+                           input=data, capture_output=True, pass_fds=(r,), timeout=120)
+    finally:
+        os.close(r)
+    if p.returncode != 0:
+        raise ValueError("wrong passphrase, or not a Slate Server backup")
+    return p.stdout
+
+
+def make_backup(passphrase):
+    with lock:
+        state = load_state()
+        pcs = {m: {**{k: c.get(k) for k in PC_KEEP}, "ram_mb": c.get("ram_mb", 0)} for m, c in clients.items()}
+    try:
+        audit_lines = AUDIT.read_text(errors="replace").splitlines()[-50000:]
+    except OSError:
+        audit_lines = []
+    body = {"format": BACKUP_FORMAT, "created": time.time(), "server_version": VERSION, "hostname": socket.gethostname(),
+            "state": state, "pcs": pcs, "audit": audit_lines,
+            "tls": {"cert": CERT.read_text(), "key": KEY.read_text()}}
+    raw = json.dumps(body).encode()
+    inner = json.dumps({"sha256": hashlib.sha256(raw).hexdigest()}).encode() + b"\n" + raw
+    return BACKUP_MAGIC + openssl_crypt(zlib.compress(inner, 9), passphrase, False)
+
+
+def read_backup(blob, passphrase):
+    """Decrypt and check a backup. Returns its contents, or raises ValueError with a plain reason."""
+    if not blob.startswith(BACKUP_MAGIC):
+        raise ValueError("that file isn't a Slate Server backup")
+    try:
+        inner = zlib.decompress(openssl_crypt(blob[len(BACKUP_MAGIC):], passphrase, True))
+    except zlib.error:
+        raise ValueError("wrong passphrase, or the file is damaged")
+    head, _, raw = inner.partition(b"\n")
+    try:
+        if json.loads(head)["sha256"] != hashlib.sha256(raw).hexdigest():
+            raise ValueError
+        b = json.loads(raw)
+    except (ValueError, KeyError, TypeError):
+        raise ValueError("the backup is damaged")
+    if not isinstance(b, dict) or b.get("format") != BACKUP_FORMAT:
+        raise ValueError("this backup is from a newer or unknown version of Slate Server")
+    st = b.get("state")
+    if not isinstance(st, dict) or not isinstance(st.get("users"), dict) or not st["users"]:
+        raise ValueError("the backup has no sign-in accounts")
+    for name, u in st["users"].items():
+        if not (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name) and isinstance(u, dict)
+                and re.fullmatch(r"[0-9a-f]{32}", str(u.get("salt"))) and re.fullmatch(r"[0-9a-f]{128}", str(u.get("hash")))):
+            raise ValueError("an account in the backup isn't valid")
+    if not isinstance(st.get("settings", {}), dict) or not all(isinstance(st.get(k, []), list) for k in ("messages", "links")):
+        raise ValueError("the backup's settings aren't valid")
+    tls = b.get("tls") or {}
+    cert, key = str(tls.get("cert", "")), str(tls.get("key", ""))
+    if "-----BEGIN CERTIFICATE-----" not in cert or "PRIVATE KEY-----" not in key:
+        raise ValueError("the backup's certificate is missing")
+    with tempfile.TemporaryDirectory() as d:                     # the key must belong to the certificate
+        Path(d, "c").write_text(cert); Path(d, "k").write_text(key)
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(Path(d, "c"), Path(d, "k"))
+        except ssl.SSLError:
+            raise ValueError("the backup's certificate and key don't match")
+    if not isinstance(b.get("pcs", {}), dict) or not isinstance(b.get("audit", []), list):
+        raise ValueError("the backup's PC list isn't valid")
+    return b
+
+
+def apply_backup(b, user, ip):
+    """Write a checked backup over this server's data. The caller restarts the server afterwards."""
+    st = b["state"]
+    notes = []
+    settings = {**DEFAULT_SETTINGS, **st.get("settings", {})}
+    nbs = {**DEFAULT_SETTINGS["netboot"], **(settings.get("netboot") or {})}
+    names = [i["name"] for i in (nb.interfaces() if nb else [])]
+    if nbs.get("iface") and nbs["iface"] not in names:
+        notes.append(f"The network port {nbs['iface']} isn't on this server, so network boot now uses the first one it finds. "
+                     "Check the Network boot page.")
+        nbs["iface"] = None
+    settings["netboot"] = nbs
+    tag = settings.get("default_image")
+    if tag and not (IMAGES / str(tag) / "slate.iso").exists():
+        notes.append(f"The default image {tag} isn't on this server yet. Download it on the Images page; until then, network boot is off.")
+    new_state = {**{k: v for k, v in st.items() if k not in ("settings",)}, "settings": settings}
+    with lock:
+        save_state(new_state)
+        RESTORING.set()                                  # from here on nothing overwrites the restored files
+        tmp = PCS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: v for k, v in b.get("pcs", {}).items() if MAC_RE.match(str(k))}))
+        tmp.replace(PCS_FILE)
+        lines = [l for l in b.get("audit", []) if isinstance(l, str)][-50000:]
+        AUDIT.write_text("".join(l + "\n" for l in lines))
+        for path, text in ((CERT, b["tls"]["cert"]), (KEY, b["tls"]["key"])):
+            t = path.with_suffix(".new")
+            t.write_text(text)
+            os.chmod(t, 0o600)
+            t.replace(path)
+        FIRST_PW.unlink(missing_ok=True)                     # the restored accounts have their own passwords
+    write_issue(None)
+    created = time.strftime("%Y-%m-%d %H:%M", time.localtime(b.get("created") or 0))
+    audit(user, ip, f"Restored a backup made {created} on {clean(b.get('hostname'), 63)} (Slate Server {clean(b.get('server_version'), 16)}); restarting")
+    return notes
+
+
+def restart_soon():
+    """Exit with a failure code once the reply is out; systemd (Restart=on-failure) starts us again."""
+    def go():
+        time.sleep(1.5)
+        os._exit(75)
+    threading.Thread(target=go, daemon=True).start()
 
 
 # ---------------------------------------------------------------- remote assist
@@ -1122,6 +1255,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if m.group(2) and method == "POST":
                     remote_finish(r, "ended", f"Ended by {user}.", user)
                 return self.send_json(remote_public(r))
+            if method == "POST" and path == "/api/backup":
+                pw = str(self.body_json().get("passphrase") or "")
+                if len(pw) < 8:
+                    return self.send_json({"error": "Use a passphrase of at least 8 characters"}, 400)
+                try:
+                    blob = make_backup(pw)
+                except (OSError, subprocess.SubprocessError, ValueError) as e:
+                    return self.send_json({"error": f"Couldn't make the backup: {e}"}, 500)
+                audit(user, ip, "Downloaded a backup")
+                name = f"slate-server-backup-{re.sub(r'[^A-Za-z0-9-]', '', socket.gethostname())[:30]}-{time.strftime('%Y-%m-%d')}.slatebak"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(blob)
+                return
+            if method == "POST" and path == "/api/restore":
+                n = int(self.headers.get("Content-Length") or 0)
+                if not 0 < n <= 64 << 20:
+                    return self.send_json({"error": "That file is too big to be a Slate Server backup"}, 400)
+                blob = self.rfile.read(n)
+                try:
+                    pw = base64.b64decode(self.headers.get("X-Backup-Passphrase") or "", validate=True).decode()
+                except ValueError:                       # not base64, or not text
+                    return self.send_json({"error": "Can't restore: the passphrase couldn't be read."}, 400)
+                try:
+                    b = read_backup(blob, pw)
+                except (ValueError, OSError, subprocess.SubprocessError) as e:
+                    msg = str(e) if type(e) is ValueError else "the backup couldn't be read"
+                    audit(user, ip, f"Tried to restore a backup: {msg}")
+                    return self.send_json({"error": f"Can't restore: {msg}."}, 400)
+                notes = apply_backup(b, user, ip)
+                self.send_json({"ok": True, "notes": notes,
+                                "created": b.get("created"), "hostname": clean(b.get("hostname"), 63)})
+                restart_soon()
+                return
             if method == "GET" and path == "/api/update":
                 return self.send_json(update_status())
             if method == "POST" and path == "/api/update/check":

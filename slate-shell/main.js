@@ -371,6 +371,97 @@ ipcMain.handle('audio:set', async (e, kind, change) => {
   return true;
 });
 
+/* ---------- display: resolution and size (scale) through wlr-randr ---------- */
+// labwc applies the change to everything at once: the desktop and the Chromium windows. A change is
+// kept only if the person confirms it within 15 s; otherwise it goes back, so a mode the screen can't
+// show never leaves it black. Like everything in Slate, it lasts until the PC restarts.
+const WLR_RANDR = process.env.SLATE_WLR_RANDR || '/usr/bin/wlr-randr';
+const SCALES = [1, 1.25, 1.5, 1.75, 2];
+function parseRandr(text) {
+  const outs = [];
+  let cur = null, inModes = false;
+  for (const line of String(text).split('\n')) {
+    if (/^\S/.test(line)) {                         // a new output: NAME "description"
+      const m = line.match(/^(\S+)(?:\s+"(.*)")?/);
+      cur = { name: m[1], desc: m[2] || '', make: '', model: '', enabled: true, scale: 1, sizeMm: null, modes: [], current: null, preferred: null };
+      outs.push(cur); inModes = false; continue;
+    }
+    if (!cur) continue;
+    const t = line.trim();
+    if (/^Modes:/.test(t)) { inModes = true; continue; }
+    const md = t.match(/^(\d+)x(\d+) px(?:, ([\d.]+) Hz)?(?: \((.*)\))?$/);
+    if (inModes && md) {
+      const mode = { w: +md[1], h: +md[2], hz: md[3] || '', flags: md[4] || '' };
+      cur.modes.push(mode);
+      if (/current/.test(mode.flags)) cur.current = mode;
+      if (/preferred/.test(mode.flags)) cur.preferred = mode;
+      continue;
+    }
+    inModes = false;
+    let m;
+    if ((m = t.match(/^Make: (.*)$/))) cur.make = m[1] === '(null)' ? '' : m[1];
+    else if ((m = t.match(/^Model: (.*)$/))) cur.model = m[1] === '(null)' ? '' : m[1];
+    else if ((m = t.match(/^Enabled: (yes|no)$/))) cur.enabled = m[1] === 'yes';
+    else if ((m = t.match(/^Scale: ([\d.]+)$/))) cur.scale = +(+m[1]).toFixed(2);
+    else if ((m = t.match(/^Physical size: (\d+)x(\d+) mm$/))) cur.sizeMm = [+m[1], +m[2]];
+  }
+  return outs;
+}
+async function displays() {
+  if (!fs.existsSync(WLR_RANDR)) return { available: false, outputs: [] };
+  const r = await run(WLR_RANDR, [], 5000);
+  return { available: r.ok, outputs: r.ok ? parseRandr(r.out) : [], pending: !!DISP.pending };
+}
+const DISP = { pending: null };
+const modeArg = (m) => (m.hz ? `${m.w}x${m.h}@${m.hz}Hz` : `${m.w}x${m.h}`);
+async function setOutput(name, mode, scale) {
+  const args = ['--output', name];
+  if (mode) args.push('--mode', modeArg(mode));
+  if (scale) args.push('--scale', String(scale));
+  return run(WLR_RANDR, args, 8000);
+}
+ipcMain.handle('display:state', async (e) => (fromShell(e) ? displays() : null));
+ipcMain.handle('display:apply', async (e, name, w, h, hz, scale) => {
+  if (!fromShell(e)) return { ok: false };
+  const st = await displays();
+  const out = st.outputs.find((o) => o.name === String(name));
+  if (!out || !out.current) return { ok: false, err: 'That screen is no longer connected.' };
+  const mode = out.modes.find((m) => m.w === +w && m.h === +h && m.hz === String(hz));
+  if (!mode) return { ok: false, err: "That screen doesn't offer that resolution." };
+  if (!SCALES.includes(+scale)) return { ok: false, err: 'Unknown size.' };
+  if (DISP.pending) { clearTimeout(DISP.pending.timer); }
+  const before = DISP.pending ? DISP.pending.before : { name: out.name, mode: out.current, scale: out.scale };
+  const r = await setOutput(out.name, mode, +scale);
+  if (!r.ok) return { ok: false, err: (r.err || 'The screen refused that setting.').trim().slice(0, 200) };
+  DISP.pending = { before, timer: setTimeout(async () => {
+    const b = DISP.pending && DISP.pending.before;
+    DISP.pending = null;
+    if (b) { await setOutput(b.name, b.mode, b.scale); send('display', { reverted: true }); }
+  }, 15000) };
+  return { ok: true };
+});
+ipcMain.handle('display:keep', (e) => {
+  if (!fromShell(e) || !DISP.pending) return { ok: false };
+  clearTimeout(DISP.pending.timer); DISP.pending = null;
+  return { ok: true };
+});
+ipcMain.handle('display:revert', async (e) => {
+  if (!fromShell(e) || !DISP.pending) return { ok: false };
+  const b = DISP.pending.before;
+  clearTimeout(DISP.pending.timer); DISP.pending = null;
+  await setOutput(b.name, b.mode, b.scale);
+  return { ok: true };
+});
+// At startup: screens wider than 3,000 px (4K TVs and monitors) start at 200%, so text isn't tiny.
+async function displayAuto() {
+  try {
+    const st = await displays();
+    for (const o of st.outputs) {
+      if (o.enabled && o.current && o.current.w >= 3000 && o.scale === 1) await setOutput(o.name, null, 2);
+    }
+  } catch (_) {}
+}
+
 /* ---------- camera and mic in use: shown in the taskbar ---------- */
 // Mic (and PipeWire camera use): any recording stream in PipeWire's graph, with the app that owns it.
 // Camera: any process of this session with a /dev/video* device open (Chromium opens it directly).
@@ -989,6 +1080,7 @@ app.whenReady().then(() => {
   sweepOldSessions(); createWindow(); startToplevels(); startControl();
   if (FLEET.srv) setTimeout(checkIn, 3000);
   if (process.platform === 'linux') setTimeout(privacyPoll, 1500);
+  if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) displayAuto();
 });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { try { tl?.kill(); } catch (_) {} });

@@ -213,6 +213,25 @@ and must come from the dashboard's own page (the `Origin` is checked), and the P
 one-time token. One session per PC at a time. Needs Slate v0.6.0 or newer on the PC; older ones show
 "No remote".
 
+## Backup and restore
+
+Settings > **Backup and restore**. **Download a backup** asks for a passphrase (8 characters or more)
+and saves `slate-server-backup-<name>-<date>.slatebak`. It holds everything needed to bring the server
+back on a fresh install: settings, sign-in accounts (their password hashes), messages, incident links,
+the PC list, the activity log (the newest 50,000 entries) and the HTTPS certificate and key. Slate
+images aren't included; they're downloaded again from GitHub. Keep the file and the passphrase apart,
+and away from the server: anyone with both has the server's private key.
+
+The file is compressed JSON with a SHA-256 checksum, encrypted by `openssl enc -aes-256-cbc -pbkdf2
+-iter 600000`; the passphrase reaches openssl through a pipe, never a command line. To restore, install
+Slate Server, sign in with the first-run password, and choose the file and its passphrase under
+**Restore**. The server checks the whole file first (passphrase, checksum, accounts, that the key
+matches the certificate) and changes nothing if any of that fails. Then it writes the files and
+restarts itself (systemd starts it again), and you sign in with the old server's password. If the
+backed-up server used a network port this one doesn't have, network boot switches to the first port
+it finds; if the default image isn't downloaded yet, network boot stays off until it is. Every backup
+and restore is on the Activity page.
+
 ## Updating Slate Server
 
 The server checks GitHub every 6 hours (and when you open Settings). When there's a newer version,
@@ -372,6 +391,17 @@ Not tested yet: many PCs at once, and how it feels over a slow or busy network.
   levels were refused. **Seen on** counted the PCs that had shown the message.
 
 Not tested yet: real PCs (needs a Slate v0.5.0 image), and many PCs at once.
+
+## Tested (backup and restore)
+
+Two servers side by side, A and B, each with its own first-run setup, certificate and password. A got
+a message, an incident link and a PC check-in; a backup was downloaded through A's dashboard. On B, a
+wrong passphrase, a file with its end overwritten and a random file were all refused with a clear
+message and nothing changed. The real restore said where the backup came from, B restarted on its own
+(exit code 75, started again as systemd would), B's old password stopped working and A's worked, A's
+message, link and PC were on B, the restore was on B's Activity page, and B now serves A's
+certificate (same fingerprint, so pinned PCs keep trusting it). A PC that checked in to B a moment
+before the restore didn't overwrite the restored PC list.
 
 ## Tested (updates)
 

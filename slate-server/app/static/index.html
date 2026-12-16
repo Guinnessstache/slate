@@ -258,6 +258,22 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
       <div class="row" style="margin-top:10px"><button id="bUpdLog">Show the update log</button></div>
       <pre class="log" id="uLog" hidden></pre>
     </div>
+    <div class="card" id="cBak">
+      <h2>Backup and restore</h2>
+      <p class="mut" style="margin:0 0 10px">A backup has everything needed to bring this server back on a fresh install: settings, sign-in accounts, messages and links, the PC list, the activity log, and the server's certificate (so PCs and browsers keep trusting it). Slate images aren't included; download them again after a restore. The file is encrypted with your passphrase: keep both somewhere safe, away from this server.</p>
+      <form class="row" id="fBak" autocomplete="off">
+        <label>Passphrase<input type="password" name="p1" minlength="8" required autocomplete="new-password"></label>
+        <label>Again<input type="password" name="p2" minlength="8" required autocomplete="new-password"></label>
+        <button class="pri">Download a backup</button>
+      </form>
+      <h3 style="margin:18px 0 6px;font-size:15px">Restore</h3>
+      <p class="mut" style="margin:0 0 10px">Replaces everything above with what's in the backup, including the sign-in accounts: afterwards, sign in with the passwords of the backed-up server. The server restarts to finish.</p>
+      <form class="row" id="fRestore" autocomplete="off">
+        <label>Backup file<input type="file" name="f" accept=".slatebak" required></label>
+        <label>Its passphrase<input type="password" name="p" required autocomplete="off"></label>
+        <button class="danger">Restore</button>
+      </form>
+    </div>
     <form class="card" id="fSet"><h2>Images</h2>
       <div class="row">
         <label>Release channel<select name="channel">
@@ -525,6 +541,33 @@ function viewerEnded(msg){
 $('#vEnd').onclick=async()=>{if(!RS)return;
   if(!RS.ended){try{await api('remote/'+RS.id+'/end',{})}catch(e){}viewerEnded('You ended the session.')}
   else{$('#viewer').hidden=true;$('#vEnd').textContent='End session';RS=null}};
+
+/* ---- backup and restore ---- */
+$('#fBak').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  if(f.p1.value!==f.p2.value){toast("The two passphrases don't match");return}
+  const btn=f.querySelector('button');btn.disabled=true;btn.textContent='Making the backup…';
+  try{
+    const r=await fetch('/api/backup',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Slate':'1'},body:JSON.stringify({passphrase:f.p1.value})});
+    if(!r.ok){let j={};try{j=await r.json()}catch(_){}throw new Error(j.error||'Error '+r.status)}
+    const name=(/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'')||[])[1]||'slate-server-backup.slatebak';
+    const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=name;document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    f.reset();toast('Backup downloaded. Keep it, and its passphrase, somewhere safe.');
+  }catch(err){toast(err.message)}
+  btn.disabled=false;btn.textContent='Download a backup'};
+$('#fRestore').onsubmit=async e=>{e.preventDefault();const f=e.target,file=f.f.files[0];if(!file)return;
+  if(!confirm(`Restore ${file.name}? Everything on this server (settings, accounts, messages, links, the PC list and the activity log) is replaced, and the server restarts.`))return;
+  const btn=f.querySelector('button');btn.disabled=true;btn.textContent='Restoring…';
+  try{
+    const pass=btoa(String.fromCharCode(...new TextEncoder().encode(f.p.value)));
+    const r=await fetch('/api/restore',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Slate':'1','X-Backup-Passphrase':pass},body:file});
+    let j={};try{j=await r.json()}catch(_){}
+    if(!r.ok)throw new Error(j.error||'Error '+r.status);
+    UPDATING=true;
+    $('#eLogin').innerHTML='';
+    alert(`Restored the backup from ${j.hostname} (${when(j.created)}). The server is restarting now; sign in with the password from that server.`+(j.notes&&j.notes.length?'\n\n'+j.notes.join('\n\n'):''));
+    setTimeout(()=>location.reload(),4000);
+  }catch(err){toast(err.message);btn.disabled=false;btn.textContent='Restore'}};
 
 /* ---- updates to Slate Server itself ---- */
 function notesHtml(t){

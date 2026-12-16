@@ -2,6 +2,15 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.7.0
+- **Backup and restore** (Settings). **Download a backup** saves one file, encrypted with a passphrase
+  you choose (AES-256, PBKDF2): settings, sign-in accounts, messages, incident links, the PC list, the
+  activity log, and the server's HTTPS certificate. Restore it on a fresh install and the server comes
+  back as it was, and PCs and browsers keep trusting it because the certificate comes back too. Slate
+  images aren't in the backup; download them again on the Images page.
+- A wrong passphrase, a damaged file or a file from something else is refused before anything changes.
+- After a restore, sign in with the passwords of the backed-up server. The server restarts by itself.
+
 ## 0.6.0
 - **Chat.** People on Slate PCs can open **Chat with IT** from the Start menu (with their name and
   where they are, if they like); IT answers on the new Chat page, or starts a chat from the PCs page.

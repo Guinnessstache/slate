@@ -79,6 +79,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 @keyframes mpulse{50%{background:#991b1b}}
 #chatT{font-size:12.5px;font-weight:600;color:#fff!important;background:#0d9488!important;animation:mpulse2 1.8s ease-in-out infinite}
 @keyframes mpulse2{50%{background:#115e59!important}}
+.dsp{display:grid;gap:8px;margin-bottom:6px}.dsp label{display:grid;gap:4px;font-size:13.5px;opacity:.9}
+.dsp select{background:var(--fld);border:1px solid var(--wln);border-radius:8px;padding:7px 9px;color:inherit;font:inherit;max-width:340px}
 .chat{display:flex;flex-direction:column;height:100%}
 .chat .cm{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
 .chat .bb{max-width:80%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
@@ -436,6 +438,8 @@ const PR={st:null,busy:''};
 const printReal=()=>NATIVE&&PR.st&&PR.st.available;
 async function refreshPrint(){if(!NATIVE)return;const old=JSON.stringify(PR.st);PR.st=await window.slate.print.state();if(JSON.stringify(PR.st)===old)return;
  for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='print'&&!PR.busy){const inp=$('[data-pa]',w.el);if(inp&&(inp.value||document.activeElement===inp))continue;w.redraw()}}
+const DS={st:null,busy:false};
+async function refreshDisplay(){if(!NATIVE)return;DS.st=await window.slate.display.state();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='display')w.redraw()}
 const BT={st:null,busy:''};
 const btReal=()=>NATIVE&&BT.st&&BT.st.available;
 async function refreshBt(){if(!NATIVE)return;BT.st=await window.slate.bt.state();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='bt')w.redraw()}
@@ -789,6 +793,27 @@ function mkSettings(c,w,tab){
    <h3>Window style</h3><div class="seg"><button data-y="dark" class="${S.style==='dark'?'on':''}">Dark</button><button data-y="light" class="${S.style==='light'?'on':''}">Light</button></div>
    <p class="mut">Changes last until the session ends. Every boot starts from the defaults in config.json on the USB stick.</p>`,
   net:()=>netReal()?netPanel():netSim(),
+  display:()=>{
+   if(!NATIVE)return '<h3>Display</h3><p class="mut">On a Slate PC this panel changes the screen resolution and how big everything is.</p>';
+   if(!DS.st)return '<h3>Display</h3><p class="mut">Looking for screens…</p>';
+   if(!DS.st.available||!DS.st.outputs.length)return '<h3>Display</h3><p class="mut">Slate can\'t read the screen settings here.</p>';
+   const pct=x=>Math.round(x*100)+'%';
+   return DS.st.outputs.filter(o=>o.enabled&&o.current).map(o=>{
+    // one entry per resolution, at its best refresh rate; the screen's own preferred one first
+    const best=new Map();
+    for(const m of o.modes){const k=m.w+'x'+m.h,b=best.get(k);if(!b||+m.hz>+b.hz||(m===o.current&&+m.hz===+b.hz))best.set(k,m)}
+    const list=[...best.values()].sort((a,b)=>b.w*b.h-a.w*a.h||b.w-a.w);
+    const cur=o.current,curKey=cur.w+'x'+cur.h;
+    const label=m=>`${m.w} × ${m.h}${Math.round(+m.hz)?' · '+Math.round(+m.hz)+' Hz':''}${o.preferred&&o.preferred.w===m.w&&o.preferred.h===m.h?' (recommended)':''}`;
+    const name=[o.make,o.model].filter(x=>x&&x!=='Unknown').join(' ')||o.desc||o.name;
+    return `<h3>${esc(name)}</h3><p class="mut" style="margin-top:-6px">${esc(o.name)}${o.sizeMm&&o.sizeMm[0]?` · ${Math.round(Math.hypot(...o.sizeMm)/25.4)}″ screen`:''}</p>
+     <div class="dsp" data-dout="${esc(o.name)}">
+      <label>Resolution<select data-dres>${list.map(m=>`<option value="${m.w}x${m.h}@${m.hz}" ${m.w+'x'+m.h===curKey?'selected':''}>${label(m)}</option>`).join('')}</select></label>
+      <label>Size of text and apps</label>
+      <div class="seg" data-dscale>${[1,1.25,1.5,1.75,2].map(x=>`<button data-dsc="${x}" class="${Math.abs(o.scale-x)<0.01?'on':''}">${pct(x)}</button>`).join('')}</div>
+      <div class="row"><button class="pri" data-dapply="${esc(o.name)}"${DS.busy?' disabled':''}>Apply</button></div></div>`;
+   }).join('')+'<p class="mut">For a TV or a big screen, keep the recommended resolution and raise the size instead: everything gets bigger and stays sharp. After a change, Slate asks whether to keep it and goes back after 15 seconds if you don\'t answer. Changes last until the PC restarts.</p>';
+  },
  };
  const netPanel=()=>{
   const st=NET.status,wdev=st.devices.find(d=>d.type==='wifi'),eths=st.devices.filter(d=>d.type==='ethernet');
@@ -837,13 +862,26 @@ function mkSettings(c,w,tab){
   about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Slate Server</dt><dd>${FL.st?.enabled?`${esc(FL.st.server)}, ${FL.st.connected?'connected':'not reachable right now'}`:'None (this PC didn\'t start from a Slate Server)'}</dd><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
  if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();
- const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();if(w.tab==='print')refreshPrint()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['print','Printers'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
+ const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();if(w.tab==='print')refreshPrint();if(w.tab==='display')refreshDisplay()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['display','Display'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['print','Printers'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
  w.redraw=draw;
  c.onclick=e=>{
   const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];
   let v;
   if((v=g('tab'))){w.tab=v;draw();return}
   const prDo=(name,call,done)=>{PR.busy=name;draw();call.then(r=>{PR.busy='';toast(r&&r.ok?done:(r&&r.err)||'That did not work');refreshPrint().then(()=>{if(w.tab==='print')draw()})})};
+  if((v=g('dsc'))){const seg=e.target.closest('[data-dscale]');for(const b of seg.children)b.classList.toggle('on',b.dataset.dsc===v);return}
+  if((v=g('dapply'))){
+   const box=e.target.closest('[data-dout]'),[res,hz]=$('[data-dres]',box).value.split('@'),[dw,dh]=res.split('x');
+   const sc=+($('[data-dsc].on',box)?.dataset.dsc||1);
+   DS.busy=true;draw();
+   window.slate.display.apply(v,+dw,+dh,hz,sc).then(r=>{DS.busy=false;
+    if(!r.ok){toast(r.err||'The screen refused that setting');refreshDisplay();return}
+    let left=15;
+    ask({title:'Keep these display settings?',body:`<p>If the screen looks right, keep them.</p><p class="mut" id="dsCd">Going back to the previous settings in ${left} seconds.</p>`,
+     btns:[{t:'Go back',fn:()=>{window.slate.display.revert().then(()=>refreshDisplay())}},{t:'Keep',fn:()=>{window.slate.display.keep();toast('Display settings kept until the PC restarts');refreshDisplay()}}]});
+    clearInterval(DS.cd);DS.cd=setInterval(()=>{left--;const el=$('#dsCd');if(el)el.textContent=`Going back to the previous settings in ${Math.max(0,left)} seconds.`;if(left<=0||!el)clearInterval(DS.cd)},1000);
+    refreshDisplay();
+   });return}
   if((v=g('pd'))){prDo(v,window.slate.print.setDefault(v),'Default printer set');return}
   if((v=g('pt'))){prDo(v,window.slate.print.test(v),'Test page sent');return}
   if((v=g('px'))){prDo(v,window.slate.print.remove(v),'Printer removed');return}
@@ -1100,7 +1138,8 @@ if(NATIVE){
  sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});
  sl.onRemoteState(remoteState);
  sl.onPrivacy(privacyState);sl.privacy().then(privacyState);
- sl.onChat(chatState);sl.chat.state().then(chatState);sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
+ sl.onChat(chatState);sl.chat.state().then(chatState);
+ sl.onDisplay(d=>{if(d&&d.reverted){clearInterval(DS.cd);if($('#dsCd'))closeModal();toast('Went back to the previous display settings');refreshDisplay()}});sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
  sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
  sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});

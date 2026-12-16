@@ -38,6 +38,13 @@ popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the 
 `slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
 While a browser window is in front, notifications appear inside the taskbar strip.
 
+**Display.** Settings > Display lists each screen with its resolutions (one per size, at its highest
+refresh rate; the screen's own is marked recommended) and a size of 100, 125, 150, 175 or 200%, from
+`wlr-randr`. A change asks *Keep these display settings?* and goes back by itself after 15 seconds
+without an answer, so a picture the screen can't show fixes itself. At startup, a screen 3000 pixels
+wide or more (a 4K monitor or TV) starts at 200% so text is readable. Like everything else in Slate,
+changes last until the PC restarts.
+
 **Stateless details**
 - Chromium runs with `--user-data-dir` in the session's temp folder. Its first-run preferences point
   downloads at the session's `Downloads` folder, which Files mirrors.
@@ -94,6 +101,10 @@ comes from the recording streams in `pw-dump`; the camera from any process of th
 `SLATE_CAM_DEV` (a regex) stand in for those.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
+
+Display, with a stand-in `wlr-randr` posing as a 55-inch 4K TV: Slate started at 200%; Settings >
+Display listed 3840×2160 (recommended), 2560×1440, 1920×1080 and 1280×720 and said 55″; 150% and
+Keep stuck; 1280×720 with no answer went back after 15 seconds with a notice.
 
 Printing, with a real CUPS and avahi and a virtual driverless printer (`ippeveprinter`): the printer
 appeared in Settings > Printers as found on the network without being added; its test page arrived at

@@ -72,3 +72,6 @@ ethtool
 
 # Remote assist from Slate Server: shares the screen on a private socket, only when allowed
 wayvnc
+
+# Settings > Display: lists and changes resolutions and size on the wlroots compositor
+wlr-randr

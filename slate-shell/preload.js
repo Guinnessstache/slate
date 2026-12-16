@@ -65,6 +65,14 @@ contextBridge.exposeInMainWorld('slate', {
     window: (open) => ipcRenderer.send('chat:window', open),
   },
   onChat: (f) => on('chat', f),
+  // display: resolution and size
+  display: {
+    state: () => ipcRenderer.invoke('display:state'),
+    apply: (name, w, h, hz, scale) => ipcRenderer.invoke('display:apply', name, w, h, hz, scale),
+    keep: () => ipcRenderer.invoke('display:keep'),
+    revert: () => ipcRenderer.invoke('display:revert'),
+  },
+  onDisplay: (f) => on('display', f),
   // camera and mic in use
   privacy: () => ipcRenderer.invoke('privacy:state'),
   onPrivacy: (f) => on('privacy', f),
