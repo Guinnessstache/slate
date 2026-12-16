@@ -2,6 +2,12 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.11.1
+- A remote session no longer ends when you make that PC a sign; you can watch the sign take over.
+- When a PC ends a remote session on its own, the Activity page says why (IT restarted it, the person
+  restarted or shut it down, it became a sign, or its Slate session ended) instead of always "Stopped
+  from the PC" against the person. Needs Slate v0.11.1.
+
 ## 0.11.0
 - **Slide decks in signage.** Upload a PowerPoint (.pptx, .ppsx, .ppt), OpenDocument (.odp) or PDF to
   the media library: the server turns each slide into a picture (LibreOffice, then poppler, at 1920

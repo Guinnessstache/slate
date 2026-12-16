@@ -262,14 +262,20 @@ ipcMain.on('dl:delete', (e, name) => {
 });
 
 /* ---------- the stateless parts ---------- */
-async function wipeAll() {
+async function wipeAll(why = 'end') {
   // a new session means a new person: their chat with IT ends (the server closes it when it sees the
   // new session key) and whatever they were sharing with IT stops
   FLEET.session = newSessionKey();
   Object.assign(CHAT, { n: 0, msgs: [], state: 'none', win: false });
   send('chat', chatPublic());
   if (FLEET.srv) setTimeout(() => checkIn(true).catch(() => {}), 500);      // tell the server now
-  if (RMT.cur) await (RMT.cur.state === 'asking' ? remoteAnswer(RMT.cur.id, false, false) : remoteStop(RMT.cur, { state: 'stopped' }));
+  // A remote session ends with the person's session, except when the PC is becoming a sign: IT asked
+  // for both, and may well want to watch the sign take over.
+  const becomingSign = SIGN.cfg && Date.now() - (SIGN.since || 0) < 60000;
+  if (RMT.cur && !(becomingSign && RMT.cur.state !== 'asking')) {
+    await (RMT.cur.state === 'asking' ? remoteAnswer(RMT.cur.id, false, false)
+      : remoteStop(RMT.cur, { state: 'stopped', error: becomingSign ? 'sign' : why }));   // tells the server why
+  }
   await closeBrowser();
   for (const w of BrowserWindow.getAllWindows()) if (w !== win && w !== SIGN.win) w.destroy();   // a sign keeps showing
   fs.rmSync(BPROFILE, { recursive: true, force: true });
@@ -279,7 +285,7 @@ async function wipeAll() {
 ipcMain.handle('session:end', (e) => fromShell(e) && wipeAll());
 ipcMain.handle('power', async (e, kind) => {
   if (!fromShell(e)) return false;
-  await wipeAll();
+  await wipeAll(RESTART.id && kind === 'restart' ? 'it-restart' : kind);
   if (kind === 'quit') { app.quit(); return true; }
   if (LIVE) { execFile('systemctl', [kind === 'restart' ? 'reboot' : 'poweroff']); return true; }
   return false;                                         // dev mode: the desktop simulates it
@@ -990,6 +996,7 @@ function signApply(sign) {
   const first = !SIGN.cfg;
   SIGN.cfg = sign;
   if (first) {
+    SIGN.since = Date.now();
     send('signage', { on: true, name: String(sign.name || '').slice(0, 60) });   // the desktop erases its session
     signWindow();
   }

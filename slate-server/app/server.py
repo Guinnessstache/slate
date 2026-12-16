@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -1204,7 +1204,11 @@ def remote_report(b):
     elif state == "timeout":
         remote_finish(r, "timeout", "Nobody answered on the PC.")
     elif state == "stopped":
-        remote_finish(r, "ended", "Stopped from the PC.", who)
+        # why the PC stopped it: the person, or something that erased the session on its own
+        why = {"it-restart": ("IT restarted the PC.", "system"), "restart": ("The person at the PC restarted it.", who),
+               "shutdown": ("The person at the PC shut it down.", who), "sign": ("The PC became a sign.", "system"),
+               "end": ("The Slate session on the PC ended (ended by the person, or by the idle or session-length rules).", "system")}.get(str(b.get("error") or ""), ("Stopped from the PC.", who))
+        remote_finish(r, "ended", why[0], why[1])
     elif state == "failed":
         err = clean(b.get("error"), 300)
         with lock:
