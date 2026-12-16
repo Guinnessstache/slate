@@ -117,7 +117,8 @@ and recovery after killing the shell.
 
 Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth (v0.4). Copy to and from a USB
 drive with safe eject. Network boot from Slate Server on an MSI MPG B650I EDGE WIFI PC with Secure Boot
-on, remote desktop, and broadcast messages and incident links from Slate Server (v0.6).
+on, remote desktop, and broadcast messages and incident links from Slate Server (v0.6). Chat with IT,
+the camera and mic indicator in a video call, and Wake-on-LAN after a Slate shutdown (v0.7.1).
 
 ## Not yet tested
 

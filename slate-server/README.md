@@ -331,10 +331,12 @@ answering only boot requests, using the real Slate v0.4.0 image:
 
 On real hardware: the MSI MPG B650I EDGE WIFI PC, shut down from Slate v0.7.1, woke from the dashboard's
 **Wake** button (ErP Ready off, Resume By PCI-E Device on). With Slate v0.7.0 it didn't: its Linux
-driver had switched Wake-on-LAN off at shutdown, which v0.7.1 fixes.
+driver had switched Wake-on-LAN off at shutdown, which v0.7.1 fixes. On the same PC, chat with IT
+worked both ways, and with **Start the PC's own system** the PC showed the Slate menu, then went on to
+Windows.
 
-Not tested yet: whether a PC's firmware moves on to Windows after
-"Start the PC's own system" (most UEFI firmware does; it depends on the PC).
+Not tested yet: other PCs' firmware with **Start the PC's own system** (most UEFI firmware moves on to
+the next boot entry; it depends on the PC).
 
 ## Tested (step 4)
 
