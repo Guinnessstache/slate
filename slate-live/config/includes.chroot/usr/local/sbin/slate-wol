@@ -1,0 +1,16 @@
+#!/bin/sh
+# Keeps Wake-on-LAN on for every wired network card, so Slate Server's Wake button can switch this
+# PC back on after Slate shuts it down. Linux drivers often turn it off by default, which would leave
+# the card deaf to the wake-up packet even with Wake-on-LAN on in the firmware.
+# Run by slate-wol.service at startup and again at shutdown.
+for d in /sys/class/net/*; do
+  n=${d##*/}
+  [ -e "$d/device" ] || continue                 # real hardware only (no lo, bridges, VPNs)
+  [ -d "$d/wireless" ] && continue               # Wi-Fi can't wake a PC
+  [ "$(cat "$d/type" 2>/dev/null)" = 1 ] || continue   # Ethernet
+  ethtool "$n" 2>/dev/null | grep -q 'Supports Wake-on:.*g' || continue
+  if ethtool -s "$n" wol g 2>/dev/null; then
+    echo "Wake-on-LAN (magic packet) on for $n"
+  fi
+done
+exit 0

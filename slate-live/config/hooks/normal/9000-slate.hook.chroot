@@ -2,7 +2,7 @@
 # Runs inside the image during the build.
 set -e
 
-chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop /usr/local/bin/slate-ctl /opt/slate/bin/slate-toplevels
+chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop /usr/local/bin/slate-ctl /opt/slate/bin/slate-toplevels /usr/local/sbin/slate-wol
 
 # The live user. Created here instead of by live-config, whose user-setup step depends on a
 # package that --apt-recommends false leaves out (the first boot failed with no "slate" user).
@@ -22,6 +22,8 @@ chmod 4755 /opt/slate/electron/chrome-sandbox
 
 # Load the default-deny firewall (etc/nftables.conf) at every boot.
 systemctl enable nftables.service
+# Wake-on-LAN stays on for wired cards, so Slate Server can wake this PC after Slate shuts it down
+systemctl enable slate-wol.service
 
 # Printing: CUPS, printer discovery and USB printers. avahi announces only Slate's name,
 # not what it runs (the firewall lets mDNS in so printers can be found).

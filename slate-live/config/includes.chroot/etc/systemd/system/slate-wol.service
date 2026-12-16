@@ -1,0 +1,13 @@
+[Unit]
+Description=Slate: keep Wake-on-LAN on for wired network cards
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/slate-wol
+# Again at shutdown: some drivers reset it when the link goes down
+ExecStop=/usr/local/sbin/slate-wol
+
+[Install]
+WantedBy=multi-user.target

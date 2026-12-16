@@ -157,6 +157,11 @@ after a restart too. For it to work, Wake-on-LAN must be on in the PC's firmware
 Up Event Setup → Resume By PCI-E/Networking Device, with ErP Ready off), and the PC needs power and a
 cable. A woken PC starts whatever its boot order says.
 
+Slate itself has to leave the network card listening, too: Linux drivers often switch Wake-on-LAN off
+at shutdown. Slate v0.7.1 and newer turn it on for every wired card at startup and again at shutdown
+(`slate-wol.service`). A PC shut down from an older Slate won't wake; one shut down from Windows
+needs Wake-on-LAN on in Windows as well (the network adapter's power settings, with Fast Startup off).
+
 That's where the **When a PC network-boots** setting on the Network boot page comes in:
 - **Start Slate** (the default): PCs that network-boot start Slate after the menu wait.
 - **Start the PC's own system**: the Slate menu shows for the wait time, then the PC goes on to its own

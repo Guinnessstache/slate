@@ -67,5 +67,8 @@ avahi-daemon
 libnss-mdns
 ipp-usb
 
+# Wake-on-LAN: lets slate-wol keep the wired card listening for Slate Server's wake-up packet
+ethtool
+
 # Remote assist from Slate Server: shares the screen on a private socket, only when allowed
 wayvnc
