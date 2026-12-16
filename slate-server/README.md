@@ -329,7 +329,11 @@ answering only boot requests, using the real Slate v0.4.0 image:
 - **When a PC network-boots**: both choices wrote the expected GRUB (`set default=0` / `1`) and
   PXELINUX (`DEFAULT slate` / `local`) menus, which GRUB's own checker accepts.
 
-Not tested yet: a real PC waking from the packet, and whether its firmware moves on to Windows after
+On real hardware: the MSI MPG B650I EDGE WIFI PC, shut down from Slate v0.7.1, woke from the dashboard's
+**Wake** button (ErP Ready off, Resume By PCI-E Device on). With Slate v0.7.0 it didn't: its Linux
+driver had switched Wake-on-LAN off at shutdown, which v0.7.1 fixes.
+
+Not tested yet: whether a PC's firmware moves on to Windows after
 "Start the PC's own system" (most UEFI firmware does; it depends on the PC).
 
 ## Tested (step 4)
