@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.10.1"
+VERSION = "0.10.2"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -1099,7 +1099,14 @@ def remote_report(b):
     elif state == "stopped":
         remote_finish(r, "ended", "Stopped from the PC.", who)
     elif state == "failed":
-        remote_finish(r, "failed", "The PC couldn't share its screen: " + clean(b.get("error"), 200))
+        err = clean(b.get("error"), 300)
+        with lock:
+            late = r["state"] not in REMOTE_ACTIVE and time.time() - (r.get("ended") or 0) < 600 and not r.get("pc_said")
+            r["pc_said"] = True
+        if late:        # already over (the server saw the connection close first): log the PC's side
+            audit("system", r.get("admin_ip"), f"Remote session with {r['host']} that ended: the PC says {err}")
+        else:
+            remote_finish(r, "failed", "The PC couldn't share its screen: " + err)
     else:
         return {"error": "Unknown state"}, 400
     return {"ok": True}, 200
@@ -2055,20 +2062,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         audit(r["by"], r["admin_ip"], f"Remote {'control' if r['control'] else 'view'} of {r['host']} started")
 
         def pc_to_browser():
+            how, side = "The PC closed the connection.", "PC"
             try:
                 while True:
+                    side = "PC"
                     data = r["pc_rfile"].read1(65536)
                     if not data:
                         break
+                    side = "viewer"
                     send(data)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as e:
+                if r["state"] == "live":       # which side failed, and how, for the log
+                    how = (f"The connection to the PC failed ({e.__class__.__name__}: {e})." if side == "PC" else
+                           f"Sending the screen to the viewer failed ({e.__class__.__name__}: {e}).")
             if r["state"] == "live":
                 try:
                     send((1000).to_bytes(2, "big") + b"The PC ended the session", 0x8)
                 except OSError:
                     pass
-            remote_finish(r, "ended", "The PC closed the connection.")
+            remote_finish(r, "ended", how)
 
         threading.Thread(target=pc_to_browser, daemon=True).start()
         try:

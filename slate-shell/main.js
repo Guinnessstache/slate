@@ -3,7 +3,7 @@
 // Slate's own apps (Files, Text Editor, Settings…). Web pages open in real Chromium windows,
 // which the labwc window manager stacks above the desktop. slate-toplevels reports those
 // windows so the taskbar can list, switch and minimize them.
-const { app, BrowserWindow, ipcMain, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, powerMonitor, screen, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -76,6 +76,10 @@ function createWindow() {
   // The shell page never navigates away; web links it opens go to the browser.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => { if (webUrl(url)) openBrowser(url); return { action: 'deny' }; });
+  // No application menu, so none of its shortcuts: in Electron's default menu F11 makes the desktop
+  // full screen (which crashed it on a 4K TV when F11 came through the remote console), Ctrl+R reloads
+  // it and Ctrl+Q / Ctrl+W quit or close it, each of which would end the person's session.
+  if (LIVE) { Menu.setApplicationMenu(null); win.setMenu(null); win.setFullScreenable(false); win.on('enter-full-screen', () => win.setFullScreen(false)); }
   // The desktop never closes on request (a compositor close, a stray Alt+F4): losing it would end the
   // session. Slate quits it only on purpose.
   if (LIVE) win.on('close', (e) => { if (!QUITTING) e.preventDefault(); });
@@ -1190,8 +1194,12 @@ const rmtSend = () => {
   const c = RMT.cur;
   send('remote:state', c ? { active: true, state: c.state, control: c.control, by: c.by } : { active: false });
 };
-function remoteReport(c, state, error) {
-  return pinnedPost(FLEET.srv, '/api/client/remote', { id: c.id, token: c.token, state, error }).catch(() => {});
+async function remoteReport(c, state, error) {
+  // a few tries: right after a dropped connection the network may still be coming back
+  for (let i = 0; i < 4; i++) {
+    try { return await pinnedPost(FLEET.srv, '/api/client/remote', { id: c.id, token: c.token, state, error }); }
+    catch (_) { if (state !== 'failed') return; await new Promise((r) => setTimeout(r, 5000)); }
+  }
 }
 function remoteOffer(o) {
   if (!o || !/^[0-9a-f]{16}$/.test(o.id) || typeof o.token !== 'string' || o.token.length > 80
@@ -1242,8 +1250,20 @@ async function remoteShare(c) {
   const srv = FLEET.srv;
   const t = tls.connect({ host: srv.host, port: srv.port, rejectUnauthorized: false });
   c.tunnel = t;
-  t.on('error', () => remoteStop(c, null));
-  t.on('close', () => remoteStop(c, null));
+  // If the connection to the server drops, say how: the socket error, and whether the network link
+  // went down meanwhile (the NIC's carrier_changes counter), so the server's log isn't just "closed".
+  const nic = fleetNic(srv.host), carrier = () => +readSys(`/sys/class/net/${nic && nic.name}/carrier_changes`) || 0;
+  const flapsAt = carrier(), started = Date.now();
+  let tErr = null;
+  const dropped = () => {
+    if (c.stopped) return;
+    const flaps = carrier() - flapsAt, secs = Math.round((Date.now() - started) / 1000);
+    const why = `the connection to Slate Server dropped after ${secs} s (${tErr ? tErr.code || tErr.message : 'closed from the other end'})`
+      + (flaps > 0 ? `; this PC's network link (${nic.name}) went down ${Math.ceil(flaps / 2)} time${flaps > 2 ? 's' : ''} meanwhile` : '');
+    remoteStop(c, c.state === 'live' ? { state: 'failed', error: why } : null);
+  };
+  t.on('error', (e) => { tErr = e; dropped(); });
+  t.on('close', dropped);
   t.once('secureConnect', () => {
     const fp = String(t.getPeerCertificate().fingerprint256 || '').replace(/:/g, '').toLowerCase();
     if (fp !== srv.pin) return remoteStop(c, null);

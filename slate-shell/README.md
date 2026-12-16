@@ -38,6 +38,13 @@ popup or a dialog. The taskbar gets the window list from `slate-toplevels` (the 
 `slate-live/helper`) and keeps its own front-to-back order, because the protocol only reports focus.
 While a browser window is in front, notifications appear inside the taskbar strip.
 
+**No menu shortcuts.** The desktop window has no application menu, so Electron's default shortcuts
+(F11 full screen, Ctrl+R reload, Ctrl+Q quit, Ctrl+W close, developer tools) do nothing there; F11
+from the remote console once made the desktop full screen, which crashed it on a 4K TV. Known issue:
+in labwc 0.7 (seen in testing), after a remote *control* session in which keys were typed, labwc keeps
+advertising a keyboard without a key map, and Chromium-based apps that open afterwards crash on
+keyboard focus. If new browser windows crash after a remote session, that is the cause.
+
 **Crash reports.** `slate-shell-loop` restarts the desktop if it ever stops, which means a new,
 empty session. It keeps the desktop's last 300 lines of output (in memory, via `tail`), its exit code
 and whether the kernel's out-of-memory killer ran, in `$XDG_RUNTIME_DIR/slate-last-exit`. The next

@@ -2,6 +2,15 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.10.2
+- When a remote session's connection drops, the Activity page says how: the server logs the socket
+  error it saw, and the PC (Slate v0.10.2) reports afterwards what happened on its side, including
+  whether its network link went down during the session.
+- Slate v0.10.2 fixes the Slate desktop crashing, and the person's session being lost, when F11 was
+  pressed in the remote console (to make it full screen): the key reached the PC and the desktop's
+  built-in menu made the desktop itself full screen. That menu and its other shortcuts (Ctrl+R reload,
+  Ctrl+Q quit, Ctrl+W close, developer tools) are gone, and the desktop can't go full screen.
+
 ## 0.10.1
 - **Crash reports.** When the Slate desktop on a PC stops unexpectedly (and its restart loop brings it
   back with a new, empty session), the PC now says why at its next check-in: the Activity page logs it
