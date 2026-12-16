@@ -64,7 +64,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  if (LIVE) screen.on('display-metrics-changed', () => { const s = screen.getPrimaryDisplay().size; win?.setSize(s.width, s.height); });
+  if (LIVE) for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, () => fitDesktop());
 
   // The shell page never navigates away; web links it opens go to the browser.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -383,7 +383,7 @@ function parseRandr(text) {
   for (const line of String(text).split('\n')) {
     if (/^\S/.test(line)) {                         // a new output: NAME "description"
       const m = line.match(/^(\S+)(?:\s+"(.*)")?/);
-      cur = { name: m[1], desc: m[2] || '', make: '', model: '', enabled: true, scale: 1, sizeMm: null, modes: [], current: null, preferred: null };
+      cur = { name: m[1], desc: m[2] || '', make: '', model: '', enabled: true, scale: 1, sizeMm: null, modes: [], current: null, preferred: null, pos: [0, 0], turned: false };
       outs.push(cur); inModes = false; continue;
     }
     if (!cur) continue;
@@ -404,6 +404,8 @@ function parseRandr(text) {
     else if ((m = t.match(/^Enabled: (yes|no)$/))) cur.enabled = m[1] === 'yes';
     else if ((m = t.match(/^Scale: ([\d.]+)$/))) cur.scale = +(+m[1]).toFixed(2);
     else if ((m = t.match(/^Physical size: (\d+)x(\d+) mm$/))) cur.sizeMm = [+m[1], +m[2]];
+    else if ((m = t.match(/^Position: (-?\d+),(-?\d+)$/))) cur.pos = [+m[1], +m[2]];
+    else if ((m = t.match(/^Transform: (.*)$/))) cur.turned = /90|270/.test(m[1]);
   }
   return outs;
 }
@@ -418,7 +420,36 @@ async function setOutput(name, mode, scale) {
   const args = ['--output', name];
   if (mode) args.push('--mode', modeArg(mode));
   if (scale) args.push('--scale', String(scale));
-  return run(WLR_RANDR, args, 8000);
+  const r = await run(WLR_RANDR, args, 8000);
+  fitDesktop();
+  return r;
+}
+// The desktop window must cover the screen exactly, or the taskbar ends up off the bottom (or short
+// of it). Electron under Wayland doesn't always hear about a new resolution or size, so after every
+// change Slate works out the screen's size itself (pixels ÷ size, as the compositor does) and resizes
+// its window; a few times, because the compositor takes a moment to settle.
+function fitDesktop() {
+  if (!LIVE) return;
+  for (const ms of [150, 700, 2000]) {
+    setTimeout(async () => {
+      if (!win || win.isDestroyed()) return;
+      let size = null;
+      try {
+        const outs = (await displays()).outputs.filter((o) => o.enabled && o.current);
+        const o = outs.find((x) => x.pos[0] === 0 && x.pos[1] === 0) || outs[0];
+        if (o) {
+          const w = Math.round(o.current.w / o.scale), h = Math.round(o.current.h / o.scale);
+          size = o.turned ? { width: h, height: w } : { width: w, height: h };
+        }
+      } catch (_) {}
+      if (!size) size = screen.getPrimaryDisplay().size;
+      const b = win.getBounds();
+      if (b.width === size.width && b.height === size.height) return;
+      win.setResizable(true);                          // a fixed-size window ignores setSize
+      win.setBounds({ x: 0, y: 0, ...size });
+      win.setResizable(false);
+    }, ms);
+  }
 }
 ipcMain.handle('display:state', async (e) => (fromShell(e) ? displays() : null));
 ipcMain.handle('display:apply', async (e, name, w, h, hz, scale) => {
