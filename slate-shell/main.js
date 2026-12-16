@@ -1039,7 +1039,7 @@ function signShow() {
   if (!SIGN.list.length) return w.loadURL(signPage({ t: 'note', msg: SIGN.status || 'Nothing to show yet', name: SIGN.cfg ? SIGN.cfg.name : '' }));
   const it = SIGN.list[SIGN.idx % SIGN.list.length], many = SIGN.list.length > 1;
   if (it.t === 'page') w.loadURL(it.url).catch(() => {});
-  else w.loadURL(signPage({ t: it.t, src: pathToFileURL(it.file).href, fit: it.fit, sound: it.sound ? 1 : 0, loop: many ? 0 : 1 }));
+  else w.loadURL(signPage({ t: it.t, src: pathToFileURL(it.file).href, fit: it.fit, sound: it.sound ? 1 : 0, loop: many ? 0 : 1, tr: it.tr }));
   if (!many) return;                                    // one item stays on screen (a lone video loops)
   const secs = it.t === 'video' && !it.secs ? 6 * 3600 : it.secs;   // 0: the video's end moves on
   SIGN.timer = setTimeout(signNext, Math.max(3, secs) * 1000);
@@ -1063,7 +1063,7 @@ async function signLoad(pl) {
       catch (e) { failed++; console.error('signage download', raw.media, e.message); if (token !== SIGN.token) return; continue; }
     }
     if (token !== SIGN.token) return;                    // a newer playlist arrived meanwhile
-    items.push({ t: raw.t, file, secs: +raw.secs || 0, fit: raw.fit === 'cover' ? 'cover' : 'contain', sound: !!raw.sound });
+    items.push({ t: raw.t, file, secs: +raw.secs || 0, fit: raw.fit === 'cover' ? 'cover' : 'contain', sound: !!raw.sound, tr: raw.transition === 'cut' ? 'cut' : 'fade' });
   }
   if (token !== SIGN.token) return;
   SIGN.retryAt = failed ? Date.now() + 120000 : 0;      // try missing files again in 2 minutes

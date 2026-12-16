@@ -24,11 +24,16 @@ fi
 if [ "$INSTALLER" = 1 ]; then
   # The Debian installer already put these on (pkgsel/include). apt can't run here: the package
   # list still points at the install stick, which isn't reachable from inside the new system.
-  for c in python3 openssl ip xorriso dnsmasq curl; do command -v "$c" >/dev/null || echo "Warning: $c is missing"; done
+  for c in python3 openssl ip xorriso dnsmasq curl soffice pdftoppm; do command -v "$c" >/dev/null || echo "Warning: $c is missing"; done
 else
   echo "==> Installing packages"
   apt-get update -qq
   apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 xorriso dnsmasq-base curl >/dev/null
+  # Signage slide decks: LibreOffice (no GUI) turns PowerPoint and OpenDocument decks into PDF, poppler
+  # draws the pages; Carlito and Caladea stand in for Calibri and Cambria so slides keep their layout.
+  # Not fatal: everything else works without them, and decks say what's missing.
+  apt-get install -y --no-install-recommends libreoffice-impress-nogui poppler-utils fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation2 fonts-dejavu-core >/dev/null ||
+    echo "Warning: couldn't install the slide deck tools (LibreOffice, poppler-utils); signage decks won't convert"
 fi
 
 echo "==> Creating the slate-server user"

@@ -277,8 +277,8 @@ body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
       <div id="sgEdit"></div>
     </div>
     <div class="card">
-      <div class="row" style="align-items:center;margin-bottom:4px"><h2 style="margin:0">Media library</h2><label class="btn pri" style="flex:0 0 auto">Upload images or videos<input type="file" id="sgUp" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm" multiple hidden></label></div>
-      <p class="mut" style="margin:0 0 12px">JPEG, PNG, GIF or WebP images and MP4 or WebM videos, up to 4 GB each. Signs download what their playlists use and keep it while they run. <span id="sgFree"></span></p>
+      <div class="row" style="align-items:center;margin-bottom:4px"><h2 style="margin:0">Media library</h2><label class="btn pri" style="flex:0 0 auto">Upload<input type="file" id="sgUp" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,.pptx,.ppsx,.ppt,.pps,.odp,.pdf" multiple hidden></label></div>
+      <p class="mut" style="margin:0 0 12px">JPEG, PNG, GIF or WebP images, MP4 or WebM videos, and slide decks (PowerPoint, OpenDocument or PDF), up to 4 GB each. A deck is turned into one picture per slide; it takes a few seconds, more for long decks. Signs download what their playlists use and keep it while they run. <span id="sgFree"></span></p>
       <div id="sgUpLog"></div>
       <div class="sgmedia" id="sgMedia"></div>
     </div>
@@ -645,7 +645,7 @@ function showCrash(){for(const r of document.querySelectorAll('#fList .crashrow'
       tr.after(row);const pre=row.querySelector('pre');if(pre)pre.scrollTop=pre.scrollHeight}
 const crashWhy=k=>k.oom?'the PC ran out of memory and the kernel stopped it':k.rc>128?({4:'an illegal instruction',5:'a crash check in Chromium (SIGTRAP)',6:'an abort (SIGABRT)',7:'a bus error',9:'it was killed (SIGKILL)',11:'a crash (segmentation fault)',15:'it was told to stop (SIGTERM)'}[k.rc-128]||'signal '+(k.rc-128)):k.rc===0?'it quit without being asked to':'it exited with error code '+k.rc;
 /* ---- digital signage ---- */
-const SG={d:null,sel:null,edit:null,dirty:false};
+const SG={d:null,sel:null,edit:null,dirty:false,poll:null};
 const DAYN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch(_){return 'UTC'}})();
 const sgId=()=>[...crypto.getRandomValues(new Uint8Array(4))].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -656,15 +656,18 @@ async function loadSign(keep){
 }
 function newGroup(){const pid=sgId();return{id:sgId(),name:'',playlists:[{id:pid,name:'Main',items:[]}],default:pid,rules:[],hours:null,_new:true}}
 $('#sgNew').onclick=()=>{if(SG.dirty&&!confirm('Discard the changes to this group?'))return;SG.edit=newGroup();SG.sel=SG.edit.id;SG.dirty=true;drawSign();$('#sgEdit [data-f=name]')?.focus()};
-function mediaOpts(type,sel){return SG.d.media.filter(m=>m.type===type).map(m=>`<option value="${m.sha}"${m.sha===sel?' selected':''}>${esc(m.name)}</option>`).join('')}
+function mediaOpts(type,sel){return SG.d.media.filter(m=>m.type===type).map(m=>`<option value="${m.sha}"${m.sha===sel?' selected':''}>${esc(m.name)}${m.type==='slides'?m.state==='ready'?` (${m.slides.length} slides)`:m.state==='failed'?' (couldn’t convert)':' (converting)':''}</option>`).join('')}
 function daysHtml(days,path){return `<span class="days">${DAYN.map((d,i)=>`<label><input type="checkbox" data-day="${i}" data-p="${path}"${days.includes(i)?' checked':''}><span>${d}</span></label>`).join('')}</span>`}
 function drawSign(){
   const d=SG.d,g=SG.edit;
   $('#sgTabs').innerHTML=d.groups.map(x=>`<button data-sg="${x.id}" class="${x.id===SG.sel?'on':''}">${esc(x.name)}</button>`).join('')+(g&&g._new?`<button class="on">New group</button>`:'')||'';
   $('#sgFree').textContent=`${mb(d.free)} free on this server.`;
-  $('#sgMedia').innerHTML=d.media.length?d.media.map(m=>`<div class="sgm"><div class="th"${m.type==='image'?` style="background-image:url('/api/signage/media/${m.sha}')"`:''}>${m.type==='video'?`<video src="/api/signage/media/${m.sha}" muted preload="metadata"></video>`:''}</div>
-    <div class="meta"><b title="${esc(m.name)}">${esc(m.name)}</b><span class="mut">${m.type==='video'?'Video':'Image'} · ${mb(m.size)}</span><span class="mut">${m.used_by.length?'In '+esc(m.used_by.join(', ')):'Not in a playlist'}</span>
+  const thumb=m=>m.type==='image'?m.sha:m.type==='slides'&&m.slides&&m.slides[0]?m.slides[0].sha:null;
+  const kind=m=>m.type==='video'?'Video':m.type==='image'?'Image':m.state==='converting'?'Slides · <b>converting…</b>':m.state==='failed'?`<span class="err">Couldn't convert: ${esc(m.error)}</span>`:`Slides · ${m.slides.length} slide${m.slides.length==1?'':'s'}`;
+  $('#sgMedia').innerHTML=d.media.length?d.media.map(m=>`<div class="sgm"><div class="th"${thumb(m)?` style="background-image:url('/api/signage/media/${thumb(m)}')"`:''}>${m.type==='video'?`<video src="/api/signage/media/${m.sha}" muted preload="metadata"></video>`:m.type==='slides'&&!thumb(m)?'Slides':''}</div>
+    <div class="meta"><b title="${esc(m.name)}">${esc(m.name)}</b><span class="mut">${kind(m)} · ${mb(m.size)}</span><span class="mut">${m.used_by.length?'In '+esc(m.used_by.join(', ')):'Not in a playlist'}</span>
     <div><button data-sgdel="${m.sha}" data-name="${esc(m.name)}"${m.used_by.length?' disabled title="Remove it from its playlists first"':''}>Delete</button></div></div></div>`).join(''):'<p class="mut">No files yet.</p>';
+  clearTimeout(SG.poll);if(d.media.some(m=>m.state==='converting'))SG.poll=setTimeout(()=>{if(tab==='signage')loadSign(true)},3000);
   if(!g){$('#sgEdit').innerHTML='<p class="mut">No signage groups yet. Click <b>New group</b> to make one.</p>';return}
   const now=d.now[g.id],pls=g.playlists,plOpt=sel=>pls.map(p=>`<option value="${p.id}"${p.id===sel?' selected':''}>${esc(p.name)}</option>`).join('');
   const members=d.pcs.filter(p=>p.sign===g.id),others=d.pcs.filter(p=>p.sign!==g.id);
@@ -672,12 +675,12 @@ function drawSign(){
   <div class="row"><label>Group name<input data-f="name" value="${esc(g.name)}" maxlength="60" placeholder="Lobby screens"></label></div>
   ${now&&!g._new?`<div class="sgnow">${now.screen==='off'?'<b>Screens off now</b> (outside the screens-on hours)':`<b>Showing now:</b> ${esc(now.name&&now.playlist.name)} · ${now.playlist.items.length} item${now.playlist.items.length==1?'':'s'}`}</div>`:''}
   ${pls.map((pl,i)=>`<div class="sgbox"><div class="row" style="align-items:center"><label>Playlist<input data-pl="${i}" data-f="plname" value="${esc(pl.name)}" maxlength="60"></label>${pls.length>1?`<button data-pldel="${i}">Remove playlist</button>`:''}</div>
-    ${pl.items.length?pl.items.map((it,j)=>`<div class="sgi"><span class="k">${it.t==='page'?'Web page':it.t==='image'?'Image':'Video'}</span>
+    ${pl.items.length?pl.items.map((it,j)=>`<div class="sgi"><span class="k">${{page:'Web page',image:'Image',video:'Video',slides:'Slides'}[it.t]}</span>
       ${it.t==='page'?`<input data-pl="${i}" data-it="${j}" data-f="url" value="${esc(it.url)}" placeholder="https://…">`:`<select data-pl="${i}" data-it="${j}" data-f="media">${mediaOpts(it.t,it.media)||'<option value="">Upload one below first</option>'}</select>`}
-      <label style="display:flex;gap:6px;align-items:center;font-weight:400" title="${it.t==='video'?'0 plays the video to its end':'How long it stays on screen'}"><input type="number" min="0" max="86400" data-pl="${i}" data-it="${j}" data-f="secs" value="${it.secs}"> s</label>
-      ${it.t==='page'?'<span class="mut" style="font-size:12px">Shown as a full-screen page</span>':`<span class="sgr"><select data-pl="${i}" data-it="${j}" data-f="fit"><option value="contain"${it.fit!=='cover'?' selected':''}>Fit</option><option value="cover"${it.fit==='cover'?' selected':''}>Fill</option></select>${it.t==='video'?`<label style="display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" data-pl="${i}" data-it="${j}" data-f="sound"${it.sound?' checked':''}>Sound</label>`:''}</span>`}
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400" title="${it.t==='video'?'0 plays the video to its end':it.t==='slides'?'How long each slide stays on screen':'How long it stays on screen'}"><input type="number" min="0" max="86400" data-pl="${i}" data-it="${j}" data-f="secs" value="${it.secs}"> ${it.t==='slides'?'s each':'s'}</label>
+      ${it.t==='page'?'<span class="mut" style="font-size:12px">Shown as a full-screen page</span>':`<span class="sgr"><select data-pl="${i}" data-it="${j}" data-f="fit"><option value="contain"${it.fit!=='cover'?' selected':''}>Fit</option><option value="cover"${it.fit==='cover'?' selected':''}>Fill</option></select>${it.t!=='video'?`<select data-pl="${i}" data-it="${j}" data-f="transition" title="How it comes on screen"><option value="fade"${it.transition!=='cut'?' selected':''}>Fade</option><option value="cut"${it.transition==='cut'?' selected':''}>Cut</option></select>`:''}${it.t==='video'?`<label style="display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" data-pl="${i}" data-it="${j}" data-f="sound"${it.sound?' checked':''}>Sound</label>`:''}</span>`}
       <span class="sgr"><button data-mv="${i},${j},-1" title="Earlier"${j?'':' disabled'}>↑</button><button data-mv="${i},${j},1" title="Later"${j<pl.items.length-1?'':' disabled'}>↓</button><button data-itdel="${i},${j}" title="Remove">✕</button></span></div>`).join(''):'<p class="mut" style="margin:0">Empty. Add a web page, an image or a video.</p>'}
-    <div class="sgr"><button data-add="${i},page">+ Web page</button><button data-add="${i},image">+ Image</button><button data-add="${i},video">+ Video</button></div>
+    <div class="sgr"><button data-add="${i},page">+ Web page</button><button data-add="${i},image">+ Image</button><button data-add="${i},video">+ Video</button><button data-add="${i},slides">+ Slides</button></div>
     <small class="mut">One item stays on screen for good. With several, each shows for its seconds, then the next; a video with 0 seconds plays to its end.</small></div>`).join('')}
   <div><button data-pladd>+ Playlist</button></div>
   <div class="sgbox"><h3>Schedule</h3>
@@ -710,8 +713,8 @@ $('#sgTabs').onclick=e=>{const b=e.target.closest('[data-sg]');if(!b)return;if(S
   SG.sel=b.dataset.sg;SG.edit=structuredClone(SG.d.groups.find(g=>g.id===SG.sel));SG.dirty=false;drawSign()};
 $('#pSignage').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const g=SG.edit,ds=b.dataset;
   const nums=v=>v.split(',').map(x=>isNaN(+x)?x:+x);
-  if(ds.add){const[i,t]=nums(ds.add),m=SG.d.media.find(m=>m.type===t);if(t!=='page'&&!m){toast(`Upload ${t==='image'?'an image':'a video'} to the media library first`);return}
-    g.playlists[i].items.push(t==='page'?{t,url:'https://',secs:60}:{t,media:m.sha,secs:t==='video'?0:10,fit:'contain',sound:false});touch();drawSign()}
+  if(ds.add){const[i,t]=nums(ds.add),m=SG.d.media.find(m=>m.type===t);if(t!=='page'&&!m){toast(`Upload ${t==='image'?'an image':t==='video'?'a video':'a slide deck (PowerPoint, OpenDocument or PDF)'} to the media library first`);return}
+    g.playlists[i].items.push(t==='page'?{t,url:'https://',secs:60}:t==='slides'?{t,media:m.sha,secs:8,fit:'contain',transition:'fade'}:{t,media:m.sha,secs:t==='video'?0:10,fit:'contain',sound:false,transition:'fade'});touch();drawSign()}
   else if(ds.itdel){const[i,j]=nums(ds.itdel);g.playlists[i].items.splice(j,1);touch();drawSign()}
   else if(ds.mv){const[i,j,dir]=nums(ds.mv),a=g.playlists[i].items;[a[j],a[j+dir]]=[a[j+dir],a[j]];touch();drawSign()}
   else if(ds.pladd!=null){g.playlists.push({id:sgId(),name:'Playlist '+(g.playlists.length+1),items:[]});touch();drawSign()}

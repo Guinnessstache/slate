@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.10.2"
+VERSION = "0.11.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -619,6 +619,12 @@ SIGN_MAX_BYTES = 4 << 30                   # per file
 SIGN_KEEP_FREE = 2 << 30                   # never fill the disk past this
 SIGN_TYPES = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
               "mp4": "video/mp4", "webm": "video/webm"}
+# Slide decks: kept as uploaded, turned into one PNG per slide (LibreOffice makes a PDF, poppler
+# draws its pages). The slides are stored like other media, by SHA-256, and listed in the deck's entry.
+DECK_TYPES = {"pptx": "PowerPoint", "ppsx": "PowerPoint", "ppt": "PowerPoint", "pps": "PowerPoint",
+              "odp": "OpenDocument presentation", "pdf": "PDF"}
+DECK_MAX_SLIDES = 300
+TRANSITIONS = ("fade", "cut")
 HHMM = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 ID8 = re.compile(r"[0-9a-f]{8}")
 SHA = re.compile(r"[0-9a-f]{64}")
@@ -639,6 +645,97 @@ def sniff_media(head):
     if head[:4] == b"\x1a\x45\xdf\xa3":
         return "webm"
     return None
+
+
+def sniff_deck(head, name):
+    """A slide deck from its first bytes, with the name's extension to tell apart zip-based formats."""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if head[:5] == b"%PDF-":
+        return "pdf"
+    if head[:4] == b"PK\x03\x04" and ext in ("pptx", "ppsx", "odp"):
+        return ext
+    if head[:8] == bytes.fromhex("d0cf11e0a1b11ae1") and ext in ("ppt", "pps"):
+        return ext
+    return None
+
+
+def deck_tools():
+    return shutil.which("pdftoppm"), shutil.which("soffice") or shutil.which("libreoffice")
+
+
+def convert_deck(sha):
+    """Turn an uploaded deck into slide PNGs (in a background thread). Updates its media entry."""
+    def done(**kw):
+        with lock:
+            s = load_state()
+            sg = sign_state(s)
+            if sha in sg["media"]:
+                sg["media"][sha].update(kw)
+                s["signage"] = sg
+                save_state(s)
+    with lock:
+        meta = dict(sign_state(load_state())["media"].get(sha) or {})
+    if not meta:
+        return
+    pdftoppm, soffice = deck_tools()
+    src = SIGN_DIR / f"{sha}.{meta['ext']}"
+    try:
+        with tempfile.TemporaryDirectory(dir=SIGN_DIR) as d:
+            d = Path(d)
+            if meta["ext"] == "pdf":
+                pdf = src
+            else:
+                if not soffice:
+                    raise ValueError("this server doesn't have LibreOffice yet; update Slate Server to add it")
+                (d / "in").mkdir()
+                inp = d / "in" / f"deck.{meta['ext']}"
+                shutil.copyfile(src, inp)
+                # its own throwaway profile, no network-facing parts; macros never run in a conversion
+                r = subprocess.run(["nice", "-n", "10", soffice, "--headless", "--norestore", "--nolockcheck",
+                                    f"-env:UserInstallation=file://{d}/profile", "--convert-to", "pdf", "--outdir", str(d), str(inp)],
+                                   capture_output=True, timeout=600, env={**os.environ, "HOME": str(d)})
+                pdf = d / "deck.pdf"
+                if r.returncode != 0 or not pdf.exists():
+                    raise ValueError("LibreOffice couldn't open it" + (f" ({clean(r.stderr.decode(errors='replace'), 120)})" if r.stderr else ""))
+            if not pdftoppm:
+                raise ValueError("this server is missing poppler-utils; update Slate Server to add it")
+            r = subprocess.run(["nice", "-n", "10", pdftoppm, "-png", "-scale-to", "1920", "-l", str(DECK_MAX_SLIDES), str(pdf), str(d / "s")],
+                               capture_output=True, timeout=600)
+            pages = sorted(d.glob("s-*.png"), key=lambda f: int(f.stem.rsplit("-", 1)[1]))
+            if r.returncode != 0 or not pages:
+                raise ValueError("its pages couldn't be drawn")
+            slides = []
+            for f in pages:
+                h = hashlib.sha256(f.read_bytes()).hexdigest()
+                f.replace(SIGN_DIR / f"{h}.png")
+                slides.append({"sha": h, "size": (SIGN_DIR / f"{h}.png").stat().st_size})
+        done(state="ready", slides=slides, error="")
+        audit("system", "", f"Signage: {meta['name']} is ready ({len(slides)} slide{'s' if len(slides) != 1 else ''})")
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        done(state="failed", slides=[], error=str(e) if isinstance(e, ValueError) else f"the conversion failed ({e.__class__.__name__})")
+
+
+def media_file(sg, sha):
+    """The stored file for a media sha: a library item, or a slide of a deck. Returns {ext} or None."""
+    if sha in sg["media"] and sg["media"][sha]["type"] != "slides":
+        return sg["media"][sha]
+    for m in sg["media"].values():
+        if m["type"] == "slides" and any(x["sha"] == sha for x in m.get("slides") or []):
+            return {"ext": "png"}
+    return None
+
+
+def group_media(g, media):
+    """Every stored file a group's playlists use (decks count as their slides)."""
+    out = set()
+    for p in g["playlists"]:
+        for it in p["items"]:
+            m = media.get(it.get("media") or "")
+            if m and m["type"] == "slides":
+                out.update(x["sha"] for x in m.get("slides") or [])
+            elif m:
+                out.add(it["media"])
+    return out
 
 
 def sign_state(s):
@@ -671,12 +768,17 @@ def clean_group(g, media, existing_ids):
                 if not re.fullmatch(r"https?://[^\s<>\"]{1,2000}", url):
                     raise ValueError(f"“{url[:60]}” isn't a web address (it should start with https://)")
                 items.append({"t": "page", "url": url, "secs": max(5, min(secs or 60, 86400))})
-            elif t in ("image", "video"):
+            elif t in ("image", "video", "slides"):
                 m = str(it.get("media") or "")
                 if m not in media or media[m]["type"] != t:
                     raise ValueError("A playlist uses a file that isn't in the media library any more")
+                tr = it.get("transition") if it.get("transition") in TRANSITIONS else "fade"
                 if t == "image":
-                    items.append({"t": "image", "media": m, "secs": max(3, min(secs or 10, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain"})
+                    items.append({"t": "image", "media": m, "secs": max(3, min(secs or 10, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain",
+                                  "transition": tr})
+                elif t == "slides":                # the time is per slide
+                    items.append({"t": "slides", "media": m, "secs": max(2, min(secs or 8, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain",
+                                  "transition": tr})
                 else:                              # 0: play to the end
                     items.append({"t": "video", "media": m, "secs": max(0, min(secs, 86400)), "fit": "cover" if it.get("fit") == "cover" else "contain",
                                   "sound": bool(it.get("sound"))})
@@ -730,7 +832,12 @@ def sign_resolve(g, media, tz):
             items.append(it)
         elif it.get("media") in media:
             m = media[it["media"]]
-            items.append({**it, "ext": m["ext"], "size": m["size"]})
+            if m["type"] == "slides":               # a deck: its slides, one image item each
+                for x in m.get("slides") or []:
+                    items.append({"t": "image", "media": x["sha"], "ext": "png", "size": x["size"], "secs": it["secs"],
+                                  "fit": it.get("fit", "contain"), "transition": it.get("transition", "fade")})
+            else:
+                items.append({**it, "ext": m["ext"], "size": m["size"]})
     rev = hashlib.sha256(json.dumps([pl["id"], items], sort_keys=True).encode()).hexdigest()[:16]
     return {"group": g["id"], "name": g["name"], "screen": "on" if on else "off",
             "playlist": {"id": pl["id"], "name": pl["name"], "rev": rev, "items": items}}
@@ -1356,11 +1463,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 sg = sign_state(load_state())
                 with lock:
                     c = clients.get(mac) or {}
-                    ok = c.get("ip") == ip and any(g["id"] == c.get("sign") and m.group(1) in
-                                                   {it.get("media") for p in g["playlists"] for it in p["items"]} for g in sg["groups"])
-                if not ok or m.group(1) not in sg["media"]:
+                    ok = c.get("ip") == ip and any(g["id"] == c.get("sign") and m.group(1) in group_media(g, sg["media"]) for g in sg["groups"])
+                f = media_file(sg, m.group(1))
+                if not ok or not f:
                     return self.send_json({"error": "Not found"}, 404)
-                return self.send_media(m.group(1), sg["media"][m.group(1)])
+                return self.send_media(m.group(1), f)
             tok, sess = self.session()
             if not sess:
                 return self.send_json({"error": "Sign in first", "signedIn": False}, 401)
@@ -1495,14 +1602,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     s["signage"] = sg
                     save_state(s)
                 (SIGN_DIR / f"{sha}.{m['ext']}").unlink(missing_ok=True)
+                if m["type"] == "slides":
+                    still = {x["sha"] for o in sg["media"].values() if o["type"] == "slides" for x in o.get("slides") or []}
+                    for x in m.get("slides") or []:
+                        if x["sha"] not in still and x["sha"] not in sg["media"]:
+                            (SIGN_DIR / f"{x['sha']}.png").unlink(missing_ok=True)
                 audit(user, ip, f"Deleted signage file {m['name']}")
                 return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/signage/media/([0-9a-f]{64})", path)
             if method == "GET" and m:
-                media = sign_state(s)["media"]
-                if m.group(1) not in media:
+                f = media_file(sign_state(s), m.group(1))
+                if not f:
                     return self.send_json({"error": "Not found"}, 404)
-                return self.send_media(m.group(1), media[m.group(1)])
+                return self.send_media(m.group(1), f)
             if method == "POST" and path == "/api/clients/sign":
                 b = self.body_json()
                 gid = b.get("group") or None
@@ -1964,7 +2076,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"error": "Not found"}, 404)
         with fh:
             self.send_response(200)
-            self.send_header("Content-Type", SIGN_TYPES[meta["ext"]])
+            self.send_header("Content-Type", SIGN_TYPES.get(meta["ext"], "application/octet-stream"))
             self.send_header("Content-Length", str(f.stat().st_size))
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")   # named by its hash
             self.end_headers()
@@ -1996,16 +2108,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     h.update(chunk)
                     out.write(chunk)
                     left -= len(chunk)
-            ext = sniff_media(head)
+            ext = sniff_media(head) or sniff_deck(head, name)
             if not ext:
-                raise ValueError("Use a JPEG, PNG, GIF or WebP image, or an MP4 or WebM video")
+                raise ValueError("Use a JPEG, PNG, GIF or WebP image, an MP4 or WebM video, or a PowerPoint, OpenDocument or PDF slide deck")
             sha = h.hexdigest()
             tmp.replace(SIGN_DIR / f"{sha}.{ext}")
         except (OSError, ValueError) as e:
             tmp.unlink(missing_ok=True)
             self.close_connection = True
             return self.send_json({"error": str(e) if isinstance(e, ValueError) else "The upload didn't finish"}, 400)
-        meta = {"name": name, "type": "video" if ext in ("mp4", "webm") else "image", "ext": ext, "size": n, "added": time.time()}
+        kind = "slides" if ext in DECK_TYPES else "video" if ext in ("mp4", "webm") else "image"
+        meta = {"name": name, "type": kind, "ext": ext, "size": n, "added": time.time(),
+                **({"state": "converting", "slides": [], "error": ""} if kind == "slides" else {})}
         with lock:
             s = load_state()
             sg = sign_state(s)
@@ -2016,6 +2130,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 save_state(s)
         if new:
             audit(user, ip, f"Added signage file {name} ({n / 2 ** 20:.1f} MB)")
+            if kind == "slides":
+                threading.Thread(target=convert_deck, args=(sha,), daemon=True).start()
         return self.send_json({"ok": True, "sha": sha, **sg["media"][sha]})
 
     def viewer_ws(self, rid):
@@ -2159,6 +2275,10 @@ def main():
     global nb
     load_pcs()
     threading.Thread(target=pcs_saver, daemon=True).start()
+    # decks whose conversion was cut short by a restart
+    for k, m in sign_state(load_state())["media"].items():
+        if m.get("type") == "slides" and m.get("state") == "converting":
+            threading.Thread(target=convert_deck, args=(k,), daemon=True).start()
     nb = Netboot(BOOT, BOOT_HTTP_PORT, audit)
     nb.api_port, nb.pin = PORT, cert_pin()
     refresh_netboot()

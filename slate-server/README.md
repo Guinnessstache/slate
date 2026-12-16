@@ -203,8 +203,16 @@ The **Signage** page turns Slate PCs into signs. A **group** is a set of PCs tha
 - **Screens-on hours**: outside them the display is switched off (DPMS, via `wlopm`) and comes back
   on at the start of the next window.
 
+**Slide decks**: upload a PowerPoint (.pptx, .ppsx, .ppt), OpenDocument (.odp) or PDF and the server
+converts it in the background: LibreOffice (headless, its own throwaway profile, macros never run)
+makes a PDF, and `pdftoppm` draws each page at 1920 pixels wide, up to 300 slides. In a playlist,
+**+ Slides** plays the deck with a time per slide and a transition (Fade or Cut). Animations and
+slide transitions inside the deck aren't kept: each slide is shown as it looks when finished. Fonts
+the server doesn't have are substituted; Carlito and Caladea match Calibri and Cambria exactly in
+size, so text wraps as in PowerPoint.
+
 Times are in the time zone of the browser that last saved signage. The **media library** takes JPEG,
-PNG, GIF and WebP images and MP4 and WebM videos up to 4 GB each; the type is checked from the file's
+PNG, GIF and WebP images, MP4 and WebM videos, and slide decks, up to 4 GB each; the type is checked from the file's
 contents, and files are stored in `/var/lib/slate-server/signage` by their SHA-256. Add a PC under
 *Signs in this group*: within 15 seconds its session is erased and the playlist plays full-screen. It
 stays a sign after restarts (this server remembers the group) until you take it out. The PC downloads

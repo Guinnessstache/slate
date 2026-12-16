@@ -2,6 +2,17 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.11.0
+- **Slide decks in signage.** Upload a PowerPoint (.pptx, .ppsx, .ppt), OpenDocument (.odp) or PDF to
+  the media library: the server turns each slide into a picture (LibreOffice, then poppler, at 1920
+  pixels wide), which takes a few seconds. Add it to a playlist with **+ Slides**, set how long each
+  slide stays up, and choose how slides come on: **Fade** or **Cut**. Images get the same choice.
+- The server expands a deck into its slides before sending a playlist, so signs on any Slate version
+  with signage play decks; Cut needs Slate v0.11.0 (older ones fade).
+- Installing or updating Slate Server adds LibreOffice (no GUI), poppler-utils and the Carlito and
+  Caladea fonts (metric stand-ins for Calibri and Cambria, so slides keep their layout). The first
+  update with them takes a few minutes longer.
+
 ## 0.10.2
 - When a remote session's connection drops, the Activity page says how: the server logs the socket
   error it saw, and the PC (Slate v0.10.2) reports afterwards what happened on its side, including
