@@ -28,7 +28,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -245,6 +245,100 @@ def list_releases(settings):
     return out
 
 
+# ---------------------------------------------------------------- updates to Slate Server itself
+# Releases tagged server-vX.Y.Z with slate-server-X.Y.Z.tar.gz and SHA256SUMS. This process only
+# finds them and asks: it writes the tag to update/request, and slate-server-update.service (root)
+# downloads, checks and installs it (update.sh). The repository comes from a root-owned file, so the
+# web UI can't point updates at other code.
+UPDATE_CONF = Path(os.environ.get("SLATE_UPDATE_CONF", "/etc/slate-server/update.conf"))
+UPDATE_DIR = DATA / "update"
+SERVER_TAG_RE = re.compile(r"^server-v(\d+)\.(\d+)\.(\d+)$")
+upd = {"checked": None, "latest": None, "error": None}     # result of the last check
+
+
+def vtuple(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def update_repo():
+    repo = "Guinnessstache/slate"
+    try:
+        for line in UPDATE_CONF.read_text().splitlines():
+            k, _, v = line.partition("=")
+            v = v.split("#")[0].strip()
+            if k.strip() == "repo" and re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", v):
+                repo = v
+    except OSError:
+        pass
+    return repo
+
+
+def check_server_update():
+    try:
+        data = gh_get(f"{load_state()['settings']['api']}/repos/{update_repo()}/releases?per_page=50")
+        best = None
+        for r in data:
+            m = SERVER_TAG_RE.match(r.get("tag_name", ""))
+            if not m or r.get("draft") or r.get("prerelease"):
+                continue
+            ver = ".".join(m.groups())
+            names = {a.get("name") for a in r.get("assets", [])}
+            if f"slate-server-{ver}.tar.gz" not in names or "SHA256SUMS" not in names:
+                continue
+            if best is None or vtuple(ver) > vtuple(best["version"]):
+                best = {"tag": r["tag_name"], "version": ver, "date": r.get("published_at"),
+                        "notes": (r.get("body") or "")[:4000], "url": r.get("html_url")}
+        with lock:
+            upd.update(checked=time.time(), latest=best, error=None)
+    except Exception as e:                       # network, GitHub rate limit, bad JSON
+        with lock:
+            upd.update(checked=time.time(), error=f"Couldn't check GitHub: {e}")
+
+
+def update_checker():
+    time.sleep(15)
+    while True:
+        check_server_update()
+        time.sleep(6 * 3600)
+
+
+def update_status():
+    try:
+        st = json.loads((UPDATE_DIR / "status.json").read_text())
+    except (OSError, ValueError):
+        st = None
+    if st and st.get("state") == "running" and time.time() - st.get("time", 0) > 1800:
+        st = {**st, "state": "failed",
+              "message": "The update stopped without finishing (the server may have restarted). You can try again."}
+    latest = upd["latest"]
+    return {"current": VERSION, "repo": update_repo(), "checked": upd["checked"], "error": upd["error"],
+            "latest": latest, "available": bool(latest and vtuple(latest["version"]) > vtuple(VERSION)),
+            "status": st}
+
+
+def request_update(tag):
+    st = update_status()
+    if not st["available"] or st["latest"]["tag"] != tag:
+        raise ValueError("that isn't a newer Slate Server release; check for updates again")
+    if st["status"] and st["status"].get("state") == "running":
+        raise ValueError("an update is already running")
+    UPDATE_DIR.mkdir(exist_ok=True)
+    tmp = UPDATE_DIR / ".status.tmp"
+    tmp.write_text(json.dumps({"state": "running", "version": st["latest"]["version"],
+                               "message": "Starting the update", "time": int(time.time())}))
+    os.replace(tmp, UPDATE_DIR / "status.json")
+    tmp = UPDATE_DIR / ".request.tmp"
+    tmp.write_text(tag + "\n")
+    os.replace(tmp, UPDATE_DIR / "request")        # slate-server-update.path fires on this
+
+
+def update_log():
+    try:
+        return (UPDATE_DIR / "log.txt").read_text(errors="replace").splitlines()[-300:]
+    except OSError:
+        return []
+
+
 def local_images():
     out = []
     if not IMAGES.exists():
@@ -456,8 +550,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 d = s["settings"].get("default_image")
                 net = {**nb.status(), "ready": bool(d and nb.ready(d)),
                        "on": bool(s["settings"]["netboot"].get("enabled") and d and nb.ready(d))}
+                u = update_status()
                 return self.send_json({**system_info(), "settings": s["settings"], "images": local_images(),
-                                       "jobs": dict(jobs), "netboot": net})
+                                       "jobs": dict(jobs), "netboot": net,
+                                       "update": {"available": u["available"], "status": u["status"],
+                                                  "version": u["latest"] and u["latest"]["version"]}})
+            if method == "GET" and path == "/api/update":
+                return self.send_json(update_status())
+            if method == "POST" and path == "/api/update/check":
+                check_server_update()
+                return self.send_json(update_status())
+            if method == "GET" and path == "/api/update/log":
+                return self.send_json({"lines": update_log()})
+            if method == "POST" and path == "/api/update":
+                tag = str(self.body_json().get("tag", ""))
+                try:
+                    request_update(tag)
+                except ValueError as e:
+                    return self.send_json({"error": f"Can't update: {e}."}, 409)
+                audit(user, ip, f"Started updating Slate Server {VERSION} to {tag}")
+                return self.send_json(update_status())
             if method == "GET" and path == "/api/netboot/log":
                 return self.send_json({"lines": nb.dnsmasq_log()})
             if method == "POST" and path == "/api/netboot":
@@ -683,6 +795,7 @@ def main():
     DATA.mkdir(parents=True, exist_ok=True)
     os.chmod(DATA, 0o700)
     IMAGES.mkdir(exist_ok=True)
+    UPDATE_DIR.mkdir(exist_ok=True)
     for p in IMAGES.glob(".*.part"):                  # half-finished downloads from before a restart
         p.unlink(missing_ok=True)
     for p in IMAGES.glob(".*.upload"):
@@ -692,6 +805,7 @@ def main():
     global nb
     nb = Netboot(BOOT, BOOT_HTTP_PORT, audit)
     refresh_netboot()
+    threading.Thread(target=update_checker, daemon=True).start()
     try:
         nb.start_http()
         print(f"Boot files on http://0.0.0.0:{BOOT_HTTP_PORT}/ (from {BOOT})", flush=True)

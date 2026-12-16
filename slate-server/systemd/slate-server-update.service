@@ -1,0 +1,11 @@
+[Unit]
+Description=Slate Server: install an update the dashboard asked for
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Runs as root on purpose: it replaces /opt/slate-server and the systemd units. It only installs
+# releases from the repository in /etc/slate-server/update.conf, after checking their SHA-256.
+Type=oneshot
+ExecStart=/bin/bash /opt/slate-server/update.sh
+TimeoutStartSec=30min

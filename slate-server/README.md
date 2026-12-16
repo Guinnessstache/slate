@@ -5,9 +5,10 @@ Debian 13 machine or VM on the same network as the PCs, and you manage it from a
 
 **Built so far:** the web UI over HTTPS, sign-in with a forced password change, pulling Slate images
 from GitHub with a SHA-256 check, uploading an ISO for servers with no internet, choosing the default
-boot image, an activity log (step 1), and **network boot** for UEFI and legacy BIOS PCs (step 2).
+boot image, an activity log (step 1), **network boot** for UEFI and legacy BIOS PCs (step 2), and
+**updates from the dashboard** (from step 5).
 **Not yet:** the client list, broadcast messages and incident links
-(step 3), remote assist (step 4), Wake-on-LAN, backup and self-update (step 5). The full design is on
+(step 3), remote assist (step 4), Wake-on-LAN and backup (step 5). The full design is on
 the project's plan board.
 
 ## Install from the ISO (recommended)
@@ -91,7 +92,7 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 | **Overview** | Address, version, disk space, and which image PCs will boot |
 | **Images** | Slate releases from GitHub (Stable, Monthly or both). **Download** fetches `SHA256SUMS` first, then the ISO, and keeps it only if the SHA-256 matches. **Upload an ISO** for a server with no internet; paste the SHA-256 to have it checked. **Make default** picks what PCs boot |
 | **Network boot** | Turn network boot on, pick the network port to serve, set how long the boot menu waits. Shows PCs downloading Slate right now, recent boots, and the boot service log |
-| **Settings** | Release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
+| **Settings** | **Slate Server software**: the installed version, whether a newer one is out, what's in it, and **Update**. Also the release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
 | **Activity** | Every sign-in, failed sign-in and change, with time and IP address |
 
 ## Network boot
@@ -121,6 +122,46 @@ Requirements:
 If a PC doesn't boot, **Boot service log** on the Network boot page shows whether it asked, what it was
 told, and which files it fetched.
 
+## Updating Slate Server
+
+The server checks GitHub every 6 hours (and when you open Settings). When there's a newer version,
+Overview says so and **Settings > Slate Server software** shows the release notes and an **Update**
+button. Updating takes about a minute. The server restarts at the end, which signs you out; sign in
+again to see the result. Settings, images and network boot are kept. PCs downloading Slate from the
+server at that moment would have to boot again, so the page warns you if any are.
+
+What happens when you click Update:
+1. The web UI (which runs unprivileged) only writes the release name to
+   `/var/lib/slate-server/update/request`.
+2. That starts `slate-server-update.service` (root), which runs `update.sh`: it downloads the release's
+   package and `SHA256SUMS`, refuses it unless the SHA-256 matches, the version inside is the one
+   asked for, and it's newer than what's installed.
+3. It keeps copies of the app, the systemd units and the settings, then runs the release's own
+   `install.sh`.
+4. If the new version doesn't answer within a minute, it puts the old one back and restarts it. The
+   page then says the update was rolled back; **Show the update log** has the details.
+
+Updates only come from the repository in `/etc/slate-server/update.conf`. Only root can change that
+file, so even someone signed in to the web UI can't point the server at other code. To get updates
+from your own fork, edit `repo=` there.
+
+The first time, on a server running 0.2.0 or older (no Update button yet), update by hand:
+`cd slate && git pull && cd slate-server && sudo bash install.sh`.
+
+### Publishing an update
+
+1. Change `VERSION` in `app/server.py` (for example `0.3.1`) and add a `## 0.3.1` section at the top
+   of `CHANGELOG.md`. Those lines become the release notes shown on the dashboard.
+2. Commit, then tag and push:
+   ```
+   git tag server-v0.3.1
+   git push origin server-v0.3.1
+   ```
+3. GitHub Actions (`.github/workflows/server-release.yml`) checks the tag matches `VERSION`, then
+   publishes a release with `slate-server-0.3.1.tar.gz`, a fresh `slate-server.iso` for new installs,
+   and `SHA256SUMS`. It's never marked "latest", so it doesn't get in the way of Slate image releases.
+   Servers see it within 6 hours, or right away with **Check for updates**.
+
 ## How it's built
 
 | ISO piece | Where |
@@ -138,6 +179,7 @@ told, and which files it fetched.
 | Web page | `app/static/index.html`: one page, no external files |
 | Service | `systemd/slate-server.service`: runs as the unprivileged `slate-server` user, may bind ports 443 and 80 and write only `/var/lib/slate-server`, `/var/lib/slate-boot` and its console message |
 | Installer | `install.sh` |
+| Updater | `update.sh` + `systemd/slate-server-update.path` and `.service`: installs a release when the dashboard asks (see above). `/etc/slate-server/update.conf` sets the repository |
 | Boot files | `/var/lib/slate-boot`: loaders, menus, `images/<tag>/` (vmlinuz, initrd.img, filesystem.squashfs) |
 | Data | `/var/lib/slate-server`: `state.json` (settings, password hash), `images/<tag>/slate.iso` + `meta.json`, `audit.jsonl`, `tls/` |
 
@@ -183,5 +225,20 @@ answering only boot requests, using the real Slate v0.4.0 image:
 - The UI showed each download and listed the boot in **Recent boots**.
 - The downloaded system file was byte-for-byte identical, and partial (range) requests worked.
 
-Not tested yet: **Secure Boot on** (the test used Ubuntu's signed loaders, which don't trust Debian's
+## Tested (updates)
+
+With the real `install.sh` at the real paths and a stand-in GitHub, clicked through in a browser:
+- 0.3.0 saw 0.3.1 with its release notes, updated in about 8 seconds, showed the sign-in page with
+  the reason, and then showed version 0.3.1 and "Updated to 0.3.1".
+- A double click while updating was refused.
+- A broken 0.3.2 (doesn't start) was installed, failed its check, and 0.3.1 was put back and running
+  in about 70 seconds, reported as rolled back.
+- A 0.3.3 whose download didn't match its SHA-256 was refused and nothing changed.
+- Requests for a made-up release, an older one, or text that isn't a release name were refused by
+  both the web UI and the root updater.
+
+The test environment has no systemd, so `systemctl` and the `.path` trigger were stood in for by small
+scripts; on a real server systemd does those parts.
+
+Not tested yet on network boot: **Secure Boot on** (the test used Ubuntu's signed loaders, which don't trust Debian's
 kernel; the real server installs Debian's own), and real PCs and switches.

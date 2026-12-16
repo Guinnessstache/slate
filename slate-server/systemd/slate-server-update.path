@@ -1,0 +1,9 @@
+[Unit]
+Description=Slate Server: watch for an update request from the dashboard
+
+[Path]
+PathExists=/var/lib/slate-server/update/request
+Unit=slate-server-update.service
+
+[Install]
+WantedBy=multi-user.target

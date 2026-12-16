@@ -52,7 +52,8 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 PAY=$WORK/slate
 mkdir -p "$PAY/slate-server"
-cp -r "$SRV/app" "$SRV/systemd" "$SRV/install.sh" "$SRV/firstboot.sh" "$SRV/get-bootloaders.sh" "$SRV/README.md" "$PAY/slate-server/"
+cp -r "$SRV/app" "$SRV/systemd" "$SRV/install.sh" "$SRV/firstboot.sh" "$SRV/get-bootloaders.sh" "$SRV/update.sh" \
+  "$SRV/CHANGELOG.md" "$SRV/README.md" "$PAY/slate-server/"
 find "$PAY" -name '__pycache__' -prune -exec rm -rf {} +
 cp "$HERE/pick-disk.sh" "$PAY/"
 echo "==> Getting Debian's signed network bootloaders"

@@ -65,6 +65,8 @@ td.act button{margin-left:6px;padding:6px 11px}
 .pill i{width:10px;height:10px;border-radius:50%;background:var(--mut)}
 .pill.on i{background:var(--ok);box-shadow:0 0 0 4px #22c55e22}.pill.wait i{background:var(--warn)}
 pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:340px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:10px 0 0}
+.notes{margin:10px 0 0;padding:10px 14px;background:var(--bg3);border-radius:10px;font-size:14px}
+.notes ul{margin:4px 0;padding-left:20px}.notes p{margin:4px 0}
 .note{border-left:3px solid var(--acc);padding:8px 14px;background:var(--bg3);border-radius:0 8px 8px 0;margin:12px 0 0}
 [hidden]{display:none!important}
 </style>
@@ -118,6 +120,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
     <div class="card"><h2>This server</h2><div class="grid" id="oStats"></div></div>
     <div class="card"><h2>Boot image</h2><div id="oImage"></div></div>
     <div class="card"><h2>Network boot</h2><div id="oNet"></div></div>
+    <div class="card"><h2>Slate Server software</h2><div id="oUpd"></div></div>
   </main>
 
   <main id="pNetboot" hidden>
@@ -167,6 +170,12 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
   </main>
 
   <main id="pSettings" hidden>
+    <div class="card" id="cUpd">
+      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate Server software</h2><button id="bUpdCheck">Check for updates</button></div>
+      <div id="uBody"><p class="mut" style="margin:0">Loading…</p></div>
+      <div class="row" style="margin-top:10px"><button id="bUpdLog">Show the update log</button></div>
+      <pre class="log" id="uLog" hidden></pre>
+    </div>
     <form class="card" id="fSet"><h2>Images</h2>
       <div class="row">
         <label>Release channel<select name="channel">
@@ -209,7 +218,7 @@ async function api(path,body,extra){
   const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Slate':'1'},body:JSON.stringify(body)};
   const r=await fetch('/api/'+path,{...o,...extra,credentials:'same-origin'});
   let j={};try{j=await r.json()}catch(e){}
-  if(r.status===401&&path!=='login'){show('vLogin');throw new Error(j.error||'Sign in first')}
+  if(r.status===401&&path!=='login'){show('vLogin');if(UPDATING)$('#eLogin').innerHTML='<span class="mut">Slate Server restarted to finish the update, which signs everyone out. Sign in again to see the result.</span>';throw new Error(j.error||'Sign in first')}
   if(j.mustChange&&r.status===403){show('vChange');throw new Error(j.error)}
   if(!r.ok)throw new Error(j.error||('Error '+r.status));
   return j;
@@ -234,14 +243,18 @@ let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
   for(const p of ['overview','images','netboot','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
-  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings')fillSettings();refresh()};
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}refresh()};
 
 /* ---- status ---- */
-let ST=null,remote=null,timer=null;
+let ST=null,remote=null,timer=null,UPDATING=false,PAGE_VER=null,UPD=null;
 async function refresh(){
   clearTimeout(timer);
-  try{ST=await api('status');draw()}catch(e){if($('#vApp').hidden)return}
-  const busy=ST&&(Object.values(ST.jobs).some(j=>j.state!=='failed')||ST.netboot?.active.length||Object.values(ST.netboot?.prep||{}).some(p=>p.state==='working'));
+  try{ST=await api('status');
+    // New server version after an update: load the new page so the UI matches the server
+    if(PAGE_VER&&ST.version!==PAGE_VER){location.reload();return}
+    PAGE_VER=ST.version;UPDATING=ST.update?.status?.state==='running';draw()}
+  catch(e){if($('#vApp').hidden)return}
+  const busy=UPDATING||ST&&(Object.values(ST.jobs).some(j=>j.state!=='failed')||ST.netboot?.active.length||Object.values(ST.netboot?.prep||{}).some(p=>p.state==='working'));
   timer=setTimeout(refresh,busy?1500:10000);
 }
 function draw(){
@@ -267,8 +280,60 @@ function draw(){
     <td class="act">${i.tag===s.settings.default_image?'':`<button data-def="${esc(i.tag)}">Make default</button><button class="danger" data-del="${esc(i.tag)}">Delete</button>`}</td></tr>`).join('')
     :'<tr><td class="mut">No images yet.</td></tr>';
   if(remote)drawRemote();
-  drawNet();
+  drawNet();drawUpdOverview();
+  if(tab==='settings'&&(UPDATING||UPD?.status?.state==='running'))loadUpdate();
 }
+
+/* ---- updates to Slate Server itself ---- */
+function notesHtml(t){
+  // Release notes are Markdown from GitHub: show bullets and bold, everything else as plain text
+  const out=[];let list=false;
+  for(const raw of String(t||'').split(/\r?\n/)){
+    const l=raw.trim();if(!l||/^#/.test(l)){if(list){out.push('</ul>');list=false}continue}
+    const h=esc(l.replace(/^[-*]\s+/,'')).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>');
+    if(/^[-*]\s+/.test(l)){if(!list){out.push('<ul>');list=true}out.push('<li>'+h+'</li>')}
+    else if(list&&/^\s/.test(raw)){out[out.length-1]=out[out.length-1].replace(/<\/li>$/,' '+h+'</li>')}
+    else{if(list){out.push('</ul>');list=false}out.push('<p>'+h+'</p>')}
+  }
+  if(list)out.push('</ul>');return out.join('');
+}
+function drawUpdOverview(){
+  const u=ST.update||{},st=u.status;let h;
+  if(st&&st.state==='running')h=`<span class="pill wait"><i></i><span>Updating to ${esc(st.version)}: ${esc(st.message)}…</span></span>`;
+  else if(u.available)h=`<span class="pill wait"><i></i><span>Version <b>${esc(u.version)}</b> is available (this server runs ${esc(ST.version)}).</span></span> <p style="margin:8px 0 0"><a href="#" id="goUpd">See what's new and update</a></p>`;
+  else h=`<span class="pill on"><i></i><span>Up to date: version ${esc(ST.version)}</span></span>`;
+  if(st&&st.state!=='running'&&Date.now()/1000-st.time<86400)h+=`<p class="${st.state==='done'?'mut':'err'}" style="margin:8px 0 0">${esc(st.message)} <small class="mut">(${when(st.time)})</small></p>`;
+  $('#oUpd').innerHTML=h;
+  const g=$('#goUpd');if(g)g.onclick=e=>{e.preventDefault();$('#tabs [data-t=settings]').click()};
+}
+async function loadUpdate(check){
+  try{UPD=await api(check?'update/check':'update',check?{}:undefined);drawUpdate();if(!check&&!UPD.checked)loadUpdate(true)}
+  catch(e){$('#uBody').innerHTML=`<p class="err" style="margin:0">${esc(e.message)}</p>`}
+}
+function drawUpdate(){
+  const u=UPD,st=u.status,L=u.latest;let h=`<p style="margin:0">This server runs <b>${esc(u.current)}</b>. Updates come from <code>github.com/${esc(u.repo)}</code>.</p>`;
+  if(st&&st.state==='running'){
+    h+=`<p style="margin:10px 0 0"><span class="pill wait"><i></i><span>Updating to ${esc(st.version)}: ${esc(st.message)}…</span></span></p><p class="mut" style="margin:8px 0 0">The server restarts at the end, which signs you out. If something goes wrong, it puts ${esc(u.current)} back by itself.</p>`;
+  }else if(u.available){
+    const busy=ST?.netboot?.active?.length||0;
+    h+=`<p style="margin:10px 0 0"><span class="pill wait"><i></i><span>Version <b>${esc(L.version)}</b> is available</span></span> <small class="mut">published ${when(L.date)}</small></p>`
+      +`<div class="notes">${notesHtml(L.notes)||'<p class="mut">No release notes.</p>'}</div>`
+      +(busy?`<p class="err" style="margin:10px 0 0">${busy} PC${busy==1?' is':'s are'} downloading Slate from this server right now. Updating restarts the server, so ${busy==1?'it':'they'} would have to boot again. Waiting a minute is better.</p>`:'')
+      +`<p class="mut" style="margin:10px 0 0">The update is checked against its SHA-256 before anything changes. Settings, images and network boot stay as they are. The web page is unavailable for about a minute while the server restarts.</p>`
+      +`<div class="row" style="margin-top:10px"><button class="pri" id="bUpd" data-tag="${esc(L.tag)}">Update to ${esc(L.version)}</button></div>`;
+  }else if(u.error){h+=`<p class="err" style="margin:10px 0 0">${esc(u.error)}</p>`}
+  else if(u.checked){h+=`<p style="margin:10px 0 0"><span class="pill on"><i></i><span>Up to date</span></span></p>`}
+  else h+=`<p class="mut" style="margin:10px 0 0">Not checked yet.</p>`;
+  if(st&&st.state!=='running'){h+=`<p class="${st.state==='done'?'mut':'err'}" style="margin:10px 0 0"><b>Last update:</b> ${esc(st.message)} <small class="mut">(${when(st.time)})</small></p>`}
+  if(u.checked)h+=`<p class="mut" style="margin:8px 0 0"><small>Checked ${when(u.checked)}. The server checks every 6 hours.</small></p>`;
+  $('#uBody').innerHTML=h;
+  const b=$('#bUpd');if(b)b.onclick=async()=>{
+    if(!confirm(`Update Slate Server from ${u.current} to ${L.version}? The server restarts at the end and you'll need to sign in again.`))return;
+    b.disabled=true;
+    try{UPD=await api('update',{tag:b.dataset.tag});UPDATING=true;drawUpdate();toast('Update started');refresh()}catch(err){b.disabled=false;toast(err.message)}};
+}
+$('#bUpdCheck').onclick=()=>{$('#uBody').insertAdjacentHTML('beforeend','<p class="mut" style="margin:8px 0 0">Asking GitHub…</p>');loadUpdate(true)};
+$('#bUpdLog').onclick=async()=>{try{const r=await api('update/log');const l=$('#uLog');l.hidden=false;l.textContent=r.lines.length?r.lines.join('\n'):'No update has run on this server yet.';l.scrollTop=l.scrollHeight}catch(err){toast(err.message)}};
 function netSummary(){
   const n=ST.netboot,d=ST.settings.default_image,prep=d&&n.prep[d];
   if(!d)return ['','Off: no image yet. Add one on the Images page.'];
