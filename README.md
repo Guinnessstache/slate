@@ -71,7 +71,7 @@ on the real stick.
 
 **On Linux:** `sudo bash slate-live/build.sh` on Debian 13, or `bash slate-live/docker-build.sh` anywhere with Docker.
 
-**On GitHub:** Actions → *Build ISO* → *Run workflow*, or push a `v*` tag to get the ISO attached to a release.
+**On GitHub (in your own fork):** Actions → *Build ISO* → *Run workflow*, or push a `v*` tag to get the ISO attached to a release in your fork.
 
 **Verify a release more strongly.** Besides `SHA256SUMS`, each release has a build-provenance attestation signed by GitHub Actions:
 ```
