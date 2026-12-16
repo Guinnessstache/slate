@@ -12,6 +12,13 @@ const { execFile, execFileSync, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const LIVE = process.env.SLATE_LIVE === '1';             // set by the live image's session script
+// Only one Slate desktop per PC. A second copy would draw a second desktop underneath and check in
+// with its own session key, so Slate Server would see the session change back and forth (and close
+// the person's chat with IT each time).
+if (LIVE && !app.requestSingleInstanceLock()) {
+  console.error('Slate is already running; this copy is leaving.');
+  app.exit(3);
+}
 const KIOSK = LIVE || process.argv.includes('--kiosk');
 
 // Stateless: the shell, the browser profile and downloads all live in one throwaway temp

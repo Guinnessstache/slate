@@ -2,6 +2,10 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.8.1
+- When a PC's session keeps switching between two (two copies of Slate running on one PC, which closed
+  its chat with IT each time), the Activity page says so. Slate v0.9.1 prevents the second copy.
+
 ## 0.8.0
 - **Session rules for Slate PCs** (Settings). Set the idle wipe for every PC (5 minutes to an hour,
   or off) and the longest a session may last (30 minutes to 8 hours), and choose whether people can

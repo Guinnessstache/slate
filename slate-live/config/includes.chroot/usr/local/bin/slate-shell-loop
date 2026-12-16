@@ -1,6 +1,12 @@
 #!/bin/sh
 # If the shell ever crashes, start it again. Nothing is lost that wasn't already stateless.
+# Only one copy of this loop runs per session: a second start finds the lock taken and leaves, so there's
+# never a second desktop checking in to Slate Server with its own session (see main.js as well).
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/slate-shell-loop.lock"
+flock -n 9 || exit 0
 while true; do
-  /opt/slate/electron/electron --ozone-platform=wayland /opt/slate/app
-  sleep 1
+  started=$(date +%s)
+  /opt/slate/electron/electron --ozone-platform=wayland /opt/slate/app 9>&-
+  # a copy that left at once (another Slate is still running): wait longer before trying again
+  if [ $(( $(date +%s) - started )) -lt 5 ]; then sleep 5; else sleep 1; fi
 done

@@ -31,7 +31,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -413,6 +413,7 @@ def client_payload(s, mac=None):
 def record_checkin(ip, b):
     """Returns the PC's MAC, or False when this address is checking in too often."""
     now = time.time()
+    dup = None
     mac = clean(b.get("id"), 17).lower()
     if not MAC_RE.match(mac):
         raise ValueError("id must be a MAC address")
@@ -439,10 +440,19 @@ def record_checkin(ip, b):
             restarts[mac]["acked"] = now
         sess = clean(b.get("session"), 32)
         if re.fullmatch(r"[0-9a-f]{16,32}", sess or "") and sess != c.get("session"):
+            prev = c.get("_prev_session")
+            if prev and prev[0] == sess and now - prev[1] < 300 and not c.get("_dup_logged"):
+                # an earlier session came back: two copies of Slate are running on this PC
+                c["_dup_logged"] = True
+                dup = c.get("hostname") or mac
+            c["_prev_session"] = (c.get("session"), now)
             c["session"] = sess
             chat_session_changed(mac, c)
         new = mac not in clients
         clients[mac] = c
+    if dup:
+        audit("system", ip, f"Two copies of Slate seem to be running on {dup}: its session keeps switching between two. "
+                            "Restart that PC; Slate v0.9.1 prevents this.")
     if new or c.get("hostname") != c.get("_saved_name") or c.get("ip") != c.get("_saved_ip"):
         c["_saved_name"], c["_saved_ip"] = c.get("hostname"), c.get("ip")
         pcs_dirty.set()
