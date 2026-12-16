@@ -105,7 +105,7 @@ and recovery after killing the shell.
 
 Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth (v0.4). Copy to and from a USB
 drive with safe eject. Network boot from Slate Server on an MSI MPG B650I EDGE WIFI PC with Secure Boot
-on, and remote desktop from Slate Server (v0.6).
+on, remote desktop, and broadcast messages and incident links from Slate Server (v0.6).
 
 ## Not yet tested
 
@@ -114,4 +114,3 @@ on, and remote desktop from Slate Server (v0.6).
 - Printing on real network and USB printers, and from Chromium's Print dialog.
 - Copy to USB on NTFS drives and drives formatted ext4 (Slate can't write to those unless they're
   writable by everyone).
-- Broadcast messages and incident links from Slate Server on a real PC.
