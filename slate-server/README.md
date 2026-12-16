@@ -1,12 +1,12 @@
-# Slate Server (step 1 of 5)
+# Slate Server (steps 1–2 of 5)
 
 The management server for network-booting PCs into Slate during an emergency. It runs on a small
 Debian 13 machine or VM on the same network as the PCs, and you manage it from a browser.
 
-**Built so far (step 1):** the web UI over HTTPS, sign-in with a forced password change, pulling
-Slate images from GitHub with a SHA-256 check, uploading an ISO for servers with no internet,
-choosing the default boot image, and an activity log.
-**Not yet:** network boot itself (step 2), the client list, broadcast messages and incident links
+**Built so far:** the web UI over HTTPS, sign-in with a forced password change, pulling Slate images
+from GitHub with a SHA-256 check, uploading an ISO for servers with no internet, choosing the default
+boot image, an activity log (step 1), and **network boot** for UEFI and legacy BIOS PCs (step 2).
+**Not yet:** the client list, broadcast messages and incident links
 (step 3), remote assist (step 4), Wake-on-LAN, backup and self-update (step 5). The full design is on
 the project's plan board.
 
@@ -61,7 +61,7 @@ Open that address, accept the certificate warning (the server makes its own cert
 boot), sign in, and choose your own password. The one-time password then stops working and
 disappears from the screen. Running `install.sh` again updates the app and keeps settings and images.
 
-**For network boot later**, the server must be directly on the PCs' network: a physical machine, or
+**For network boot**, the server must be directly on the PCs' network: a physical machine, or
 a VM with a bridged (external) network adapter in Hyper-V, VMware, VirtualBox or Proxmox. WSL,
 Docker Desktop and VMs behind NAT can't do PXE.
 
@@ -90,8 +90,36 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 |---|---|
 | **Overview** | Address, version, disk space, and which image PCs will boot |
 | **Images** | Slate releases from GitHub (Stable, Monthly or both). **Download** fetches `SHA256SUMS` first, then the ISO, and keeps it only if the SHA-256 matches. **Upload an ISO** for a server with no internet; paste the SHA-256 to have it checked. **Make default** picks what PCs boot |
+| **Network boot** | Turn network boot on, pick the network port to serve, set how long the boot menu waits. Shows PCs downloading Slate right now, recent boots, and the boot service log |
 | **Settings** | Release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
 | **Activity** | Every sign-in, failed sign-in and change, with time and IP address |
+
+## Network boot
+
+1. On **Images**, make sure the image you want PCs to boot is the **default**. The server unpacks the
+   kernel and system file from it (a minute or so).
+2. On **Network boot**, choose **On**, pick the port that's on the PCs' network, and **Save**.
+3. On a PC: turn on **Network boot / PXE** in its firmware settings, then pick the network entry from
+   its boot menu (F12 on most PCs). It shows a short Slate menu, then boots Slate.
+
+How it works, briefly: the server answers only PCs that ask for a network boot (**proxy DHCP**), so
+your existing DHCP server keeps handing out every address and nothing else on the network changes.
+UEFI PCs get Debian's signed shim and GRUB over TFTP, so Secure Boot can stay on; GRUB then loads the
+kernel and initial RAM disk over HTTP (TFTP if it has to). Legacy BIOS PCs get PXELINUX over TFTP.
+Slate's live system then downloads the whole system image (about 1.2 GB) over HTTP into memory, so
+each PC needs **4 GB of RAM** and keeps running even if the server goes down afterwards.
+
+Requirements:
+- The PC and the server are on the **same network segment (VLAN)**, with cables. Wi-Fi can't
+  network-boot.
+- If PCs never see the server (some switches or networks block proxy DHCP, or the PCs are on another
+  VLAN with a DHCP relay), set these on your DHCP server instead: option **66** = the server's address,
+  option **67** = `bootx64.efi` (UEFI) or `pxelinux.0` (BIOS).
+- Ports used on the server: UDP 67 and 4011 (proxy DHCP), UDP 69 (TFTP), TCP 80 (boot files), TCP 443
+  (web UI).
+
+If a PC doesn't boot, **Boot service log** on the Network boot page shows whether it asked, what it was
+told, and which files it fetched.
 
 ## How it's built
 
@@ -104,9 +132,13 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 | Piece | Where |
 |---|---|
 | Web server and API | `app/server.py`: Python standard library only, so the appliance needs nothing but Debian's `python3` and `openssl` |
+| Network boot | `app/netboot.py`: unpacks the kernel, initrd and system file from the default ISO, writes the GRUB and PXELINUX menus and the dnsmasq settings, and serves boot files over HTTP on port 80 (with download progress for the UI) |
+| Boot service | `systemd/slate-dnsmasq.service`: dnsmasq as proxy DHCP + TFTP, as the unprivileged `dnsmasq` user, read-only. `slate-dnsmasq.path` restarts it when the settings change |
+| Boot loaders | `get-bootloaders.sh`: takes Debian's signed `shim` and `grubnetx64`, and PXELINUX, from Debian's packages (bundled in the ISO) |
 | Web page | `app/static/index.html`: one page, no external files |
-| Service | `systemd/slate-server.service`: runs as the unprivileged `slate-server` user, may bind port 443 and write only `/var/lib/slate-server` and its console message |
+| Service | `systemd/slate-server.service`: runs as the unprivileged `slate-server` user, may bind ports 443 and 80 and write only `/var/lib/slate-server`, `/var/lib/slate-boot` and its console message |
 | Installer | `install.sh` |
+| Boot files | `/var/lib/slate-boot`: loaders, menus, `images/<tag>/` (vmlinuz, initrd.img, filesystem.squashfs) |
 | Data | `/var/lib/slate-server`: `state.json` (settings, password hash), `images/<tag>/slate.iso` + `meta.json`, `audit.jsonl`, `tls/` |
 
 **Security details**
@@ -137,4 +169,19 @@ both boot menus; the installer's checksum list matches the changed files; the an
 `install.sh --installer` and first boot, run as the real service user: one one-time password for the
 web admin and the console account, both forced to change, and shown on the console.
 
-Not tested yet: a real Debian installer run on a PC or VM, and the service on real Debian 13.
+On real hardware: installed from the ISO on a spare PC, signed in, and downloaded v0.4.0 from GitHub.
+
+## Tested (step 2)
+
+On a virtual network with a stand-in home router handing out addresses and Slate Server alongside it
+answering only boot requests, using the real Slate v0.4.0 image:
+- A **legacy BIOS** PC: PXELINUX, kernel and initrd over TFTP, then the 1.2 GB system over HTTP, to
+  the Slate desktop.
+- A **UEFI** PC: shim and GRUB over TFTP, kernel and initrd over HTTP, then the system over HTTP, to
+  the Slate desktop.
+- The router kept handing out the addresses; Slate Server only added the boot information.
+- The UI showed each download and listed the boot in **Recent boots**.
+- The downloaded system file was byte-for-byte identical, and partial (range) requests worked.
+
+Not tested yet: **Secure Boot on** (the test used Ubuntu's signed loaders, which don't trust Debian's
+kernel; the real server installs Debian's own), and real PCs and switches.

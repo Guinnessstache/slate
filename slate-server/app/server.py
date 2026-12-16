@@ -2,9 +2,9 @@
 """Slate Server: the management web UI for network-booting PCs into Slate.
 
 Python standard library only, so the appliance needs nothing beyond Debian's python3.
-Step 1 of the plan: HTTPS, sign-in with a forced password change, pulling Slate images
-from GitHub (checked against the release's SHA-256), uploading an ISO for offline use,
-choosing the default image, and an audit log. Network boot comes next.
+HTTPS sign-in with a forced password change, pulling Slate images from GitHub (checked against
+the release's SHA-256), uploading an ISO for offline use, choosing the default image, an audit
+log, and network boot (proxy DHCP + TFTP + HTTP, see netboot.py).
 """
 import hashlib
 import hmac
@@ -26,7 +26,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.1.0"
+from netboot import Netboot
+
+VERSION = "0.2.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -35,6 +37,8 @@ STATE = DATA / "state.json"
 IMAGES = DATA / "images"
 AUDIT = DATA / "audit.jsonl"
 CERT, KEY = DATA / "tls" / "cert.pem", DATA / "tls" / "key.pem"
+BOOT = Path(os.environ.get("SLATE_SERVER_BOOT", "/var/lib/slate-boot"))      # TFTP + HTTP boot files (world-readable)
+BOOT_HTTP_PORT = int(os.environ.get("SLATE_SERVER_BOOT_PORT", "80"))
 FIRST_PW = DATA / "first-password"         # the one-time password, until it's changed (0600)
 
 DEFAULT_SETTINGS = {
@@ -43,6 +47,7 @@ DEFAULT_SETTINGS = {
     "keep": 3,                            # images kept on disk (the default one is never removed)
     "api": "https://api.github.com",      # overridable for testing or a mirror
     "default_image": None,
+    "netboot": {"enabled": False, "iface": None, "timeout": 5},
 }
 MIN_PASSWORD = 12
 SESSION_HOURS = 8
@@ -74,6 +79,20 @@ def save_state(s):
 def audit(user, ip, action):
     with lock, AUDIT.open("a") as f:
         f.write(json.dumps({"t": int(time.time()), "user": user, "ip": ip, "action": action}) + "\n")
+
+
+nb = None                                 # the Netboot object, made in main()
+
+
+def refresh_netboot():
+    """Make sure the default image's boot files exist, then rewrite menus and dnsmasq.conf."""
+    if nb is None:
+        return None
+    s = load_state()
+    tag = s["settings"].get("default_image")
+    if tag and not nb.ready(tag) and (IMAGES / tag / "slate.iso").exists():
+        nb.prepare(tag, IMAGES / tag / "slate.iso", on_done=lambda _t: refresh_netboot())
+    return nb.write_config(s["settings"], tag)
 
 
 def read_audit(n=200):
@@ -247,6 +266,8 @@ def prune(settings):
     for m in imgs[keep:]:
         if m["tag"] != settings.get("default_image") and m["tag"] not in jobs:
             shutil.rmtree(IMAGES / m["tag"], ignore_errors=True)
+            if nb:
+                nb.remove(m["tag"])
 
 
 def finish_image(tag, tmp_iso, sha, size, source, verified, user, ip):
@@ -263,6 +284,7 @@ def finish_image(tag, tmp_iso, sha, size, source, verified, user, ip):
             s["settings"]["default_image"] = tag
             save_state(s)
         prune(s["settings"])
+    refresh_netboot()
     audit(user, ip, f"Added image {tag} ({source}; SHA-256 {'verified' if verified else 'not verified'})")
 
 
@@ -431,8 +453,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"error": "Choose a new password first", "mustChange": True}, 403)
 
             if method == "GET" and path == "/api/status":
+                d = s["settings"].get("default_image")
+                net = {**nb.status(), "ready": bool(d and nb.ready(d)),
+                       "on": bool(s["settings"]["netboot"].get("enabled") and d and nb.ready(d))}
                 return self.send_json({**system_info(), "settings": s["settings"], "images": local_images(),
-                                       "jobs": dict(jobs)})
+                                       "jobs": dict(jobs), "netboot": net})
+            if method == "GET" and path == "/api/netboot/log":
+                return self.send_json({"lines": nb.dnsmasq_log()})
+            if method == "POST" and path == "/api/netboot":
+                b = self.body_json()
+                with lock:
+                    s = load_state()
+                    n = s["settings"]["netboot"]
+                    if "enabled" in b:
+                        n["enabled"] = bool(b["enabled"])
+                    if "iface" in b:
+                        names = [i["name"] for i in nb.interfaces()]
+                        if b["iface"] not in names:
+                            return self.send_json({"error": "No such network interface"}, 400)
+                        n["iface"] = b["iface"]
+                    if "timeout" in b:
+                        n["timeout"] = max(0, min(60, int(b["timeout"])))
+                    save_state(s)
+                r = refresh_netboot()
+                audit(user, ip, f"Network boot {'on' if n['enabled'] else 'off'}"
+                      f" (interface {n.get('iface') or 'automatic'}, menu {n['timeout']} s)")
+                return self.send_json({"ok": True, **(r or {})})
             if method == "GET" and path == "/api/releases":
                 try:
                     rels = list_releases(s["settings"])
@@ -462,6 +508,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     s = load_state()
                     s["settings"]["default_image"] = tag
                     save_state(s)
+                refresh_netboot()
                 audit(user, ip, f"Set the default boot image to {tag}")
                 return self.send_json({"ok": True})
             if method == "POST" and path == "/api/images/delete":
@@ -471,6 +518,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if tag == s["settings"]["default_image"]:
                     return self.send_json({"error": "That's the default image. Choose another default first."}, 409)
                 shutil.rmtree(IMAGES / tag, ignore_errors=True)
+                nb.remove(tag)
                 audit(user, ip, f"Deleted image {tag}")
                 return self.send_json({"ok": True})
             if method == "POST" and path == "/api/settings":
@@ -641,6 +689,14 @@ def main():
         p.unlink(missing_ok=True)
     ensure_cert()
     first_run()
+    global nb
+    nb = Netboot(BOOT, BOOT_HTTP_PORT, audit)
+    refresh_netboot()
+    try:
+        nb.start_http()
+        print(f"Boot files on http://0.0.0.0:{BOOT_HTTP_PORT}/ (from {BOOT})", flush=True)
+    except OSError as e:
+        print(f"Couldn't start the boot-file web server on port {BOOT_HTTP_PORT}: {e}", flush=True)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(CERT, KEY)

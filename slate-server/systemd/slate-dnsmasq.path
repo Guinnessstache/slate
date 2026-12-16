@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart Slate network boot when its settings change
+
+[Path]
+PathChanged=/var/lib/slate-boot/dnsmasq.conf
+Unit=slate-dnsmasq-restart.service
+
+[Install]
+WantedBy=multi-user.target

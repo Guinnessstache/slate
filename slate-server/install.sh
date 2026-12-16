@@ -11,6 +11,7 @@ INSTALLER=0
 HERE=$(cd "$(dirname "$0")" && pwd)
 APP=/opt/slate-server
 DATA=/var/lib/slate-server
+BOOT=/var/lib/slate-boot
 ISSUE=/etc/issue.d/slate-server.issue
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash install.sh"; exit 1; }
@@ -23,22 +24,33 @@ fi
 if [ "$INSTALLER" = 1 ]; then
   # The Debian installer already put these on (pkgsel/include). apt can't run here: the package
   # list still points at the install stick, which isn't reachable from inside the new system.
-  for c in python3 openssl ip; do command -v "$c" >/dev/null || echo "Warning: $c is missing"; done
+  for c in python3 openssl ip xorriso dnsmasq; do command -v "$c" >/dev/null || echo "Warning: $c is missing"; done
 else
   echo "==> Installing packages"
   apt-get update -qq
-  apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 >/dev/null
+  apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 xorriso dnsmasq-base >/dev/null
 fi
 
 echo "==> Creating the slate-server user"
 id slate-server >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin slate-server
 install -d -o slate-server -g slate-server -m 700 "$DATA"
+# Boot files are public by nature (PCs fetch them without signing in), so this folder is readable
+install -d -o slate-server -g slate-server -m 755 "$BOOT"
+usermod -aG systemd-journal slate-server
+
+echo "==> Network bootloaders (Debian's signed shim + GRUB, pxelinux)"
+if [ -f "$HERE/bootloaders/bootx64.efi" ]; then
+  install -m 644 "$HERE"/bootloaders/* "$BOOT/"       # bundled on the Slate Server ISO
+else
+  bash "$HERE/get-bootloaders.sh" "$BOOT"
+fi
+chown slate-server:slate-server "$BOOT"/*
 
 echo "==> Copying the app to $APP"
 rm -rf "$APP.new"
 mkdir -p "$APP.new"
 cp -r "$HERE/app" "$APP.new/"
-cp "$HERE/firstboot.sh" "$APP.new/"
+cp "$HERE/firstboot.sh" "$HERE/get-bootloaders.sh" "$APP.new/"
 chown -R root:root "$APP.new"
 chmod -R a+rX,go-w "$APP.new"
 rm -rf "$APP.old"
@@ -53,16 +65,19 @@ chmod 644 "$ISSUE"
 
 echo "==> Service"
 install -m 644 "$HERE/systemd/slate-server.service" /etc/systemd/system/slate-server.service
+install -m 644 "$HERE/systemd/slate-dnsmasq.service" "$HERE/systemd/slate-dnsmasq.path" \
+  "$HERE/systemd/slate-dnsmasq-restart.service" /etc/systemd/system/
 if [ "$INSTALLER" = 1 ]; then
   # Inside the Debian installer: enable for first boot, don't start anything in the chroot
   install -m 644 "$HERE/systemd/slate-server-firstboot.service" /etc/systemd/system/
-  systemctl enable slate-server-firstboot.service slate-server.service >/dev/null
+  systemctl enable slate-server-firstboot.service slate-server.service slate-dnsmasq.service slate-dnsmasq.path >/dev/null
   echo "Slate Server will start on first boot."
   exit 0
 fi
 systemctl daemon-reload
-systemctl enable slate-server.service >/dev/null
+systemctl enable slate-server.service slate-dnsmasq.service slate-dnsmasq.path >/dev/null
 systemctl restart slate-server.service
+systemctl restart slate-dnsmasq.path slate-dnsmasq.service
 
 # Give it a moment to create the certificate and first password, then show what it printed
 for _ in $(seq 1 30); do

@@ -52,9 +52,11 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 PAY=$WORK/slate
 mkdir -p "$PAY/slate-server"
-cp -r "$SRV/app" "$SRV/systemd" "$SRV/install.sh" "$SRV/firstboot.sh" "$SRV/README.md" "$PAY/slate-server/"
+cp -r "$SRV/app" "$SRV/systemd" "$SRV/install.sh" "$SRV/firstboot.sh" "$SRV/get-bootloaders.sh" "$SRV/README.md" "$PAY/slate-server/"
 find "$PAY" -name '__pycache__' -prune -exec rm -rf {} +
 cp "$HERE/pick-disk.sh" "$PAY/"
+echo "==> Getting Debian's signed network bootloaders"
+bash "$SRV/get-bootloaders.sh" "$PAY/slate-server/bootloaders"
 # The admin account needs some password during the install; first boot replaces it with the
 # one-time password. This throwaway one is random and never shown.
 HASH=$(openssl passwd -6 "$(openssl rand -hex 24)")

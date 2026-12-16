@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart Slate network boot (dnsmasq) after a settings change
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart slate-dnsmasq.service

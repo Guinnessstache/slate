@@ -1,5 +1,5 @@
 [Unit]
-Description=Slate Server (management web UI for network-booting Slate)
+Description=Slate Server (management web UI and boot files for network-booting Slate)
 Documentation=https://github.com/Guinnessstache/slate/tree/main/slate-server
 After=network-online.target
 Wants=network-online.target
@@ -14,7 +14,7 @@ Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=3
 
-# Port 443 without running as root
+# Ports 443 (web UI) and 80 (boot files) without running as root
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
@@ -32,7 +32,9 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictNamespaces=yes
 SystemCallArchitectures=native
-ReadWritePaths=/var/lib/slate-server /etc/issue.d/slate-server.issue
+ReadWritePaths=/var/lib/slate-server /var/lib/slate-boot /etc/issue.d/slate-server.issue
+# Reads the network-boot log (journalctl -u slate-dnsmasq) for the Network boot page
+SupplementaryGroups=systemd-journal
 
 [Install]
 WantedBy=multi-user.target

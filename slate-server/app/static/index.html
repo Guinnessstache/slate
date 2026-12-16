@@ -61,6 +61,10 @@ td.act button{margin-left:6px;padding:6px 11px}
 .log{font-size:14px}
 .log td:first-child{white-space:nowrap;color:var(--mut)}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--bg3);border:1px solid var(--line);border-left:4px solid var(--acc);padding:12px 18px;border-radius:10px;box-shadow:0 10px 30px #0008;max-width:calc(100vw - 32px);z-index:20}
+.pill{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.pill i{width:10px;height:10px;border-radius:50%;background:var(--mut)}
+.pill.on i{background:var(--ok);box-shadow:0 0 0 4px #22c55e22}.pill.wait i{background:var(--warn)}
+pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:340px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:10px 0 0}
 .note{border-left:3px solid var(--acc);padding:8px 14px;background:var(--bg3);border-radius:0 8px 8px 0;margin:12px 0 0}
 [hidden]{display:none!important}
 </style>
@@ -103,6 +107,7 @@ td.act button{margin-left:6px;padding:6px 11px}
     <nav id="tabs">
       <button data-t="overview" class="on">Overview</button>
       <button data-t="images">Images</button>
+      <button data-t="netboot">Network boot</button>
       <button data-t="settings">Settings</button>
       <button data-t="activity">Activity</button>
     </nav>
@@ -112,8 +117,34 @@ td.act button{margin-left:6px;padding:6px 11px}
   <main id="pOverview">
     <div class="card"><h2>This server</h2><div class="grid" id="oStats"></div></div>
     <div class="card"><h2>Boot image</h2><div id="oImage"></div></div>
+    <div class="card"><h2>Network boot</h2><div id="oNet"></div></div>
+  </main>
+
+  <main id="pNetboot" hidden>
     <div class="card"><h2>Network boot</h2>
-      <p class="mut" style="margin:0">Not set up yet. Network boot (proxy DHCP, iPXE and HTTP boot) is the next step of the build. Until then, this server keeps your Slate images ready and checked.</p></div>
+      <div id="nState" style="margin-bottom:14px"></div>
+      <form id="fNet" class="row">
+        <label>Network boot<select name="enabled"><option value="1">On</option><option value="0">Off</option></select></label>
+        <label>Serve PCs on<select name="iface"></select></label>
+        <label>Boot menu wait <small>(seconds)</small><input name="timeout" type="number" min="0" max="60"></label>
+        <button class="pri">Save</button>
+      </form>
+      <p class="note">PCs boot the <b>default image</b> from the Images page. Your network's own DHCP server keeps handing out addresses: this server only answers PCs that ask for a network boot (proxy DHCP), so nothing changes for anything else on the network.</p>
+    </div>
+    <div class="card"><h2>PCs booting now</h2><div class="tbl"><table id="nActive"></table></div></div>
+    <div class="card"><h2>Recent boots</h2><div class="tbl"><table id="nRecent"></table></div></div>
+    <div class="card"><h2>Booting a PC from the network</h2>
+      <ul style="margin:0;padding-left:20px;display:grid;gap:6px">
+        <li>The PC must be on the same network segment (VLAN) as this server, with a cable. Wi-Fi can't network-boot.</li>
+        <li>In its firmware settings, turn on <b>Network boot / PXE</b> (sometimes "UEFI network stack"). Then choose the network entry from its boot menu (F12 on most PCs).</li>
+        <li>It needs <b>4 GB of RAM</b> or more: Slate is copied into memory, so the PC keeps working even if this server goes away.</li>
+        <li>Secure Boot can stay on: UEFI PCs boot Debian's signed loaders.</li>
+        <li>If PCs never see this server (some networks block proxy DHCP), set these on your DHCP server instead: option <b>66</b> = <code id="nIp">this server's IP</code>, option <b>67</b> = <code>bootx64.efi</code> for UEFI or <code>pxelinux.0</code> for legacy BIOS.</li>
+      </ul>
+    </div>
+    <div class="card"><div class="row" style="align-items:center"><h2 style="margin:0">Boot service log</h2><button id="bLog">Show the latest</button></div>
+      <p class="mut" style="margin:6px 0 0">What the boot service (dnsmasq) saw: which PCs asked to boot and which files they fetched. Useful when a PC doesn't boot.</p>
+      <pre class="log" id="nLog" hidden></pre></div>
   </main>
 
   <main id="pImages" hidden>
@@ -202,7 +233,7 @@ $('#fPw').onsubmit=async e=>{e.preventDefault();const f=e.target;
 let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
-  for(const p of ['overview','images','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
+  for(const p of ['overview','images','netboot','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
   if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings')fillSettings();refresh()};
 
 /* ---- status ---- */
@@ -210,7 +241,7 @@ let ST=null,remote=null,timer=null;
 async function refresh(){
   clearTimeout(timer);
   try{ST=await api('status');draw()}catch(e){if($('#vApp').hidden)return}
-  const busy=ST&&Object.values(ST.jobs).some(j=>j.state!=='failed');
+  const busy=ST&&(Object.values(ST.jobs).some(j=>j.state!=='failed')||ST.netboot?.active.length||Object.values(ST.netboot?.prep||{}).some(p=>p.state==='working'));
   timer=setTimeout(refresh,busy?1500:10000);
 }
 function draw(){
@@ -236,7 +267,41 @@ function draw(){
     <td class="act">${i.tag===s.settings.default_image?'':`<button data-def="${esc(i.tag)}">Make default</button><button class="danger" data-del="${esc(i.tag)}">Delete</button>`}</td></tr>`).join('')
     :'<tr><td class="mut">No images yet.</td></tr>';
   if(remote)drawRemote();
+  drawNet();
 }
+function netSummary(){
+  const n=ST.netboot,d=ST.settings.default_image,prep=d&&n.prep[d];
+  if(!d)return ['','Off: no image yet. Add one on the Images page.'];
+  if(prep&&prep.state==='working')return ['wait',`Getting ${esc(d)} ready for network boot (copying about 1.3 GB)…`];
+  if(prep&&prep.state==='failed')return ['',`Couldn't prepare ${esc(d)}: ${esc(prep.error)}`];
+  if(!ST.settings.netboot.enabled)return ['','Off. Turn it on to let PCs on this network boot Slate.'];
+  if(n.dnsmasq!=='active')return ['wait',`On, but the boot service is ${esc(n.dnsmasq)}. See the boot service log on the Network boot page.`];
+  const i=n.interfaces.find(x=>x.name===ST.settings.netboot.iface)||n.interfaces[0];
+  return ['on',`On: PCs on ${i?esc(i.network)+'/'+i.prefix:'this network'} boot <b>${esc(d)}</b>`];
+}
+function drawNet(){
+  const n=ST.netboot;if(!n)return;
+  const [cls,txt]=netSummary(),pill=`<span class="pill ${cls}"><i></i><span>${txt}</span></span>`;
+  $('#oNet').innerHTML=pill+(n.active.length?`<p class="mut" style="margin:8px 0 0">${n.active.length} PC${n.active.length==1?'':'s'} booting right now.</p>`:'');
+  $('#nState').innerHTML=pill;
+  const f=$('#fNet');
+  if(document.activeElement?.form!==f){
+    f.enabled.value=ST.settings.netboot.enabled?'1':'0';
+    f.iface.innerHTML=n.interfaces.map(i=>`<option value="${esc(i.name)}">${esc(i.name)}: ${esc(i.ip)} (${esc(i.network)}/${i.prefix})</option>`).join('')||'<option value="">No network</option>';
+    f.iface.value=ST.settings.netboot.iface||n.interfaces[0]?.name||'';
+    f.timeout.value=ST.settings.netboot.timeout;
+  }
+  const i=n.interfaces.find(x=>x.name===f.iface.value)||n.interfaces[0];$('#nIp').textContent=i?i.ip:"this server's IP";
+  $('#nActive').innerHTML=n.active.length?'<tr><th>PC</th><th>Image</th><th>Progress</th><th>Speed</th></tr>'+n.active.map(a=>{
+    const secs=Math.max(1,Date.now()/1000-a.started),pct=a.total?a.sent/a.total*100:0;
+    return `<tr><td>${esc(a.ip)}</td><td>${esc(a.tag)}</td><td style="min-width:200px">${mb(a.sent)} of ${mb(a.total)}<div class="bar"><i style="width:${pct}%"></i></div></td><td>${(a.sent/2**20/secs).toFixed(0)} MB/s</td></tr>`}).join('')
+    :'<tr><td class="mut">None right now.</td></tr>';
+  $('#nRecent').innerHTML=n.recent.length?'<tr><th>When</th><th>PC</th><th>Image</th><th>System download</th></tr>'+n.recent.map(r=>`<tr><td>${when(r.t)}</td><td>${esc(r.ip)}</td><td>${esc(r.tag)}</td><td>${r.done?`<span class="badge ok">Loaded</span> <small class="mut">in ${r.seconds} s</small>`:'<span class="badge warn">Download stopped early</span>'}</td></tr>`).join('')
+    :'<tr><td class="mut">No PC has booted from this server yet.</td></tr>';
+}
+$('#fNet').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{await api('netboot',{enabled:f.enabled.value==='1',iface:f.iface.value,timeout:+f.timeout.value});toast(f.enabled.value==='1'?'Network boot is on':'Network boot is off');refresh()}catch(err){toast(err.message)}};
+$('#bLog').onclick=async()=>{try{const r=await api('netboot/log');const l=$('#nLog');l.hidden=false;l.textContent=r.lines.join('\n');l.scrollTop=l.scrollHeight}catch(err){toast(err.message)}};
 async function loadRemote(){
   $('#iRemote').innerHTML='<tr><td class="mut">Asking GitHub…</td></tr>';
   try{remote=(await api('releases')).releases;drawRemote()}catch(e){remote=null;$('#iRemote').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
