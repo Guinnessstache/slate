@@ -478,6 +478,13 @@ function mkChat(c,w){
  w.dropViews=()=>window.slate.chat.window(false);
  w.redraw=()=>{
   const st=CHT.st,draft=$('textarea',c)?.value||'',hadFocus=c.contains(document.activeElement);
+  // Status updates arrive every few seconds; rebuild only when what's shown changes, and keep
+  // whatever is being typed (and where the cursor is) when it does.
+  const look=JSON.stringify([st.enabled,st.state,st.connected,st.msgs.map(m=>m.n)]);
+  if(look===w.look&&$('form,.chat',c))return;
+  w.look=look;
+  const ae=c.contains(document.activeElement)?document.activeElement:null,focusName=ae?.name,sel=ae&&'selectionStart' in ae?[ae.selectionStart,ae.selectionEnd]:null;
+  if($('input[name=name]',c))CHT.form={name:$('input[name=name]',c).value,where:$('input[name=where]',c).value};
   if(!st.enabled){c.innerHTML='<div class="chat"><div class="intro"><p>This PC isn\'t connected to a Slate Server, so there\'s no IT chat here.</p></div></div>';return}
   if(!st.msgs.length){
    c.innerHTML=`<form class="chat"><div class="intro">
@@ -486,18 +493,21 @@ function mkChat(c,w){
     <label>Where you are <small>(optional: room, desk, floor)</small><input name="where" maxlength="80" autocomplete="off" value="${esc(CHT.form.where)}"></label>
     <label>Message<textarea name="text" maxlength="1000" required placeholder="What do you need help with?">${esc(draft)}</textarea></label>
     <button>Send to IT</button>${st.connected===false?'<p style="margin:0;opacity:.7">Slate Server can\'t be reached right now.</p>':''}</div></form>`;
+   for(const i of c.querySelectorAll('input'))i.oninput=()=>{CHT.form={name:$('input[name=name]',c).value,where:$('input[name=where]',c).value}};
+   const back=focusName&&c.querySelector(`[name="${focusName}"]`);
+   if(back){back.focus();if(sel)try{back.setSelectionRange(...sel)}catch(_){}}
   }else{
    c.innerHTML=`<form class="chat"><div class="cm">${st.msgs.map(m=>`<div class="bb ${m.from}">${esc(m.text)}${m.from==='system'?'':`<small>${m.from==='it'?esc(m.by)+' from IT · ':''}${new Date(m.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small>`}</div>`).join('')}</div>
     ${st.state==='open'?`<div class="cf"><textarea name="text" maxlength="1000" placeholder="Write a message"></textarea><button>Send</button></div>`
      :`<div class="cf"><span style="flex:1;opacity:.75;align-self:center">This chat has ended.</span><button type="button" data-new>New chat</button></div>`}</form>`;
    const cm=$('.cm',c);cm.scrollTop=cm.scrollHeight;
-   const ta=$('textarea',c);if(ta){ta.value=draft;if(hadFocus)ta.focus()}
+   const ta=$('textarea',c);if(ta){ta.value=draft;if(hadFocus){ta.focus();if(sel&&focusName==='text')try{ta.setSelectionRange(...sel)}catch(_){}}}
    const nb=$('[data-new]',c);if(nb)nb.onclick=()=>{CHT.st={...CHT.st,msgs:[]};w.redraw()};
   }
   const f=$('form',c);
   const ta=$('textarea',c);if(ta)ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit()}};
   f.onsubmit=async e=>{e.preventDefault();const text=f.text?.value.trim();if(!text)return;
-   if(f.name)CHT.form={name:f.name.value.trim(),where:f.where.value.trim()};
+   if(f.elements.name)CHT.form={name:f.elements.name.value.trim(),where:f.elements.where.value.trim()};
    const btn=$('button:not([data-new])',f);btn.disabled=true;
    f.text.value='';                                  // cleared before the window redraws with the sent message
    const r=await window.slate.chat.send(text,CHT.form.name,CHT.form.where);
