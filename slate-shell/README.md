@@ -1,4 +1,4 @@
-# Slate shell (v0.6)
+# Slate shell (v0.7)
 
 The Slate desktop: wallpaper, taskbar, start menu and Slate's own apps (Files, Text Editor,
 Calculator, Settings, System), written as one HTML page in `renderer/index.html` and run by Electron.
@@ -80,6 +80,18 @@ It then runs `wayvnc` on a Unix socket in the session's private folder (`-d` for
 is turned off here) and opens a tunnel out to the server over the pinned TLS connection, joining the
 two. Nothing listens on the network. A red taskbar button shows the whole time and stops it; ending
 the session stops it too. `SLATE_WAYVNC` overrides the wayvnc path for testing.
+
+**Chat with IT.** On a PC that booted from Slate Server, **Chat with IT** appears in the Start menu
+and on the desktop. Messages go over the same pinned TLS connection; while a chat is open the main
+process keeps one request waiting at the server, so replies arrive at once. Each Slate session has its
+own random key, sent with the check-ins: **End session** makes a new one, which closes the chat on
+the server, so the next person never sees it.
+
+**Camera and mic indicator.** A red camera and an orange mic button light up in the taskbar whenever
+something is using them, with the app's name on hover and click. The mic (and any PipeWire camera use)
+comes from the recording streams in `pw-dump`; the camera from any process of the session holding a
+`/dev/video*` device open, which is how Chromium uses it. For testing, `SLATE_PWDUMP` and
+`SLATE_CAM_DEV` (a regex) stand in for those.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
 

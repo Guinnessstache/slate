@@ -2,6 +2,18 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.6.0
+- **Chat.** People on Slate PCs can open **Chat with IT** from the Start menu (with their name and
+  where they are, if they like); IT answers on the new Chat page, or starts a chat from the PCs page.
+  Replies show up within a second. A chat belongs to one Slate session: when the person ends their
+  session, it closes. Chats are kept in memory only. Needs Slate v0.7.0 or newer.
+- **Wake-on-LAN.** **Wake** on the PCs page, and **Wake all offline PCs**, for PCs with Wake-on-LAN on
+  in their firmware.
+- **The server remembers PCs** across restarts (name, MAC, last address), so it knows who to wake.
+- **When a PC network-boots: Start Slate / Start the PC's own system.** PCs can be set to network-boot
+  first all the time: on normal days they go on to their own disk, and on an incident day one switch
+  makes every PC that restarts or is woken come up in Slate.
+
 ## 0.5.0
 - **Remote desktop.** View or control any Slate PC from the PCs page, in the dashboard (noVNC).
   Choose **Ask the person first** (they click Allow; cancelled after a minute without an answer) or

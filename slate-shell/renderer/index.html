@@ -77,6 +77,20 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #tray .age{color:#ffb020;font-size:12.5px;font-weight:600}
 #msgT{font-size:12.5px;font-weight:600;color:#93c5fd}#msgT.warning{color:#facc15}#msgT.urgent{color:#fff;background:#dc2626!important;animation:mpulse 1.6s ease-in-out infinite}
 @keyframes mpulse{50%{background:#991b1b}}
+#chatT{font-size:12.5px;font-weight:600;color:#fff!important;background:#0d9488!important;animation:mpulse2 1.8s ease-in-out infinite}
+@keyframes mpulse2{50%{background:#115e59!important}}
+.chat{display:flex;flex-direction:column;height:100%}
+.chat .cm{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.chat .bb{max-width:80%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
+.chat .bb small{display:block;font-size:11px;opacity:.7;margin-top:3px}
+.chat .bb.pc{align-self:flex-end;background:var(--acc);color:#fff}.chat .bb.it{align-self:flex-start;background:var(--fld)}
+.chat .bb.system{align-self:center;background:none;opacity:.7;font-size:13px;text-align:center}
+.chat .cf{display:flex;gap:8px;padding:10px;border-top:1px solid var(--wln)}
+.chat textarea,.chat input{background:var(--fld);border:1px solid var(--wln);border-radius:10px;padding:8px 10px;color:inherit;font:inherit;width:100%}
+.chat textarea{resize:none;height:44px;flex:1}.chat .cf button,.chat .intro button{border-radius:10px;padding:0 16px;background:var(--acc);color:#fff;font-weight:600}
+.chat .intro{padding:18px;display:grid;gap:10px;overflow:auto}.chat .intro label{display:grid;gap:4px;font-size:13.5px;opacity:.85}
+.chat .intro textarea{height:110px}.chat .intro button{height:40px}
+#camT,#micT{color:#fff!important;padding:0 8px!important}#camT{background:#dc2626!important}#micT{background:#ea580c!important}
 #rmtT{background:#dc2626!important;color:#fff!important;font-size:12.5px;font-weight:600;animation:mpulse 2.4s ease-in-out infinite}
 #rmtT.wait{background:#78350f!important;animation:none}
 #bcast{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:4500;width:min(720px,calc(100vw - 24px));display:grid;gap:8px;pointer-events:none}
@@ -91,6 +105,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
   <button id="startBtn" aria-label="Start menu" aria-expanded="false"></button>
   <div id="tasks"></div>
   <div id="tray">
+    <button id="chatT" hidden></button>
+    <button id="camT" hidden></button>
+    <button id="micT" hidden></button>
     <button id="rmtT" hidden></button>
     <button id="msgT" aria-label="Messages from IT" hidden></button>
     <button id="ageT" class="age" hidden></button>
@@ -298,6 +315,9 @@ const P={
  system:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
  power:'<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
  msg:'<path d="M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+ chat:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+ cam:'<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/>',
+ mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
  link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
  wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8"/>',
  nowifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0" opacity=".35"/><path d="M3 3l18 18"/>',
@@ -446,6 +466,75 @@ function processFleet(){
  }
  renderMenu();
 }
+/* chat with IT */
+const CHT={st:{enabled:false,state:'none',msgs:[]},seenN:0,form:{name:'',where:''}};
+function chatWin(){return S&&[...S.wins.values()].find(w=>w.app==='chat')}
+function mkChat(c,w){
+ window.slate.chat.window(true);
+ w.dropViews=()=>window.slate.chat.window(false);
+ w.redraw=()=>{
+  const st=CHT.st,draft=$('textarea',c)?.value||'',hadFocus=c.contains(document.activeElement);
+  if(!st.enabled){c.innerHTML='<div class="chat"><div class="intro"><p>This PC isn\'t connected to a Slate Server, so there\'s no IT chat here.</p></div></div>';return}
+  if(!st.msgs.length){
+   c.innerHTML=`<form class="chat"><div class="intro">
+    <p style="margin:0">Send a message to your IT team. They see it on their Slate Server and reply here.</p>
+    <label>Your name <small>(optional)</small><input name="name" maxlength="60" autocomplete="off" value="${esc(CHT.form.name)}"></label>
+    <label>Where you are <small>(optional: room, desk, floor)</small><input name="where" maxlength="80" autocomplete="off" value="${esc(CHT.form.where)}"></label>
+    <label>Message<textarea name="text" maxlength="1000" required placeholder="What do you need help with?">${esc(draft)}</textarea></label>
+    <button>Send to IT</button>${st.connected===false?'<p style="margin:0;opacity:.7">Slate Server can\'t be reached right now.</p>':''}</div></form>`;
+  }else{
+   c.innerHTML=`<form class="chat"><div class="cm">${st.msgs.map(m=>`<div class="bb ${m.from}">${esc(m.text)}${m.from==='system'?'':`<small>${m.from==='it'?esc(m.by)+' from IT · ':''}${new Date(m.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small>`}</div>`).join('')}</div>
+    ${st.state==='open'?`<div class="cf"><textarea name="text" maxlength="1000" placeholder="Write a message"></textarea><button>Send</button></div>`
+     :`<div class="cf"><span style="flex:1;opacity:.75;align-self:center">This chat has ended.</span><button type="button" data-new>New chat</button></div>`}</form>`;
+   const cm=$('.cm',c);cm.scrollTop=cm.scrollHeight;
+   const ta=$('textarea',c);if(ta){ta.value=draft;if(hadFocus)ta.focus()}
+   const nb=$('[data-new]',c);if(nb)nb.onclick=()=>{CHT.st={...CHT.st,msgs:[]};w.redraw()};
+  }
+  const f=$('form',c);
+  const ta=$('textarea',c);if(ta)ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit()}};
+  f.onsubmit=async e=>{e.preventDefault();const text=f.text?.value.trim();if(!text)return;
+   if(f.name)CHT.form={name:f.name.value.trim(),where:f.where.value.trim()};
+   const btn=$('button:not([data-new])',f);btn.disabled=true;
+   f.text.value='';                                  // cleared before the window redraws with the sent message
+   const r=await window.slate.chat.send(text,CHT.form.name,CHT.form.where);
+   btn.disabled=false;
+   if(!r.ok){toast(r.err,5000);const t=$('textarea',c);if(t&&!t.value)t.value=text}
+  };
+ };
+ w.redraw();
+ setTimeout(()=>$('textarea,input',c)?.focus(),50);
+}
+function chatState(st){
+ if(!st)return;
+ const prevN=CHT.st.msgs.length?CHT.st.msgs[CHT.st.msgs.length-1].n:0;
+ CHT.st=st;
+ const w=chatWin();if(w)w.redraw();
+ const its=st.msgs.filter(m=>m.from==='it'&&m.n>Math.max(prevN,CHT.seenN));
+ const visible=w&&!w.min&&S.act===w.id&&!browserOnTop();
+ if(visible)CHT.seenN=st.msgs.length?st.msgs[st.msgs.length-1].n:0;
+ else if(its.length)toast(`IT: ${its[its.length-1].text}`,9000);
+ const unseen=st.msgs.filter(m=>m.from==='it'&&m.n>CHT.seenN).length;
+ const b=$('#chatT');b.hidden=!unseen;b.innerHTML=`${ic('chat',15)}<span>${unseen==1?'Message from IT':unseen+' messages from IT'}</span>`;
+ if(S){renderIcons();renderMenu()}
+}
+function openChat(){const w=chatWin();if(w)focus(w);else openApp('chat');CHT.seenN=CHT.st.msgs.length?CHT.st.msgs[CHT.st.msgs.length-1].n:0;chatState(CHT.st)}
+
+/* camera and mic in use: lit taskbar icons, always visible (the taskbar stays above the browser) */
+const PV={camera:[],mic:[]};
+const who=l=>l.length?l.join(' and '):'an app';
+function privacyState(st){
+ if(!st)return;
+ const was={c:PV.camera.length,m:PV.mic.length};Object.assign(PV,st);
+ const c=$('#camT'),m=$('#micT');
+ c.hidden=!PV.camera.length;c.innerHTML=ic('cam',16);c.title=c.ariaLabel=`The camera is on: used by ${who(PV.camera)}`;
+ m.hidden=!PV.mic.length;m.innerHTML=ic('mic',16);m.title=m.ariaLabel=`The microphone is on: used by ${who(PV.mic)}`;
+ if(S&&!was.c&&PV.camera.length)toast(`The camera is now on (${who(PV.camera)})`,4000);
+ else if(S&&!was.m&&PV.mic.length)toast(`The microphone is now on (${who(PV.mic)})`,4000);
+}
+const privTip=k=>toast(k==='cam'
+ ?`The camera is on, used by ${who(PV.camera)}. It goes off when the call ends or the tab using it is closed.`
+ :`The microphone is on, used by ${who(PV.mic)}. It goes off when the call ends or the tab using it is closed.`,7000);
+
 /* remote assist: IT asks to see or control this screen */
 const RM={st:{active:false},askId:null,cd:null};
 function remoteAsk(o){
@@ -484,8 +573,11 @@ const APPS={
  editor:{t:'Text Editor',c:'#16a34a',w:640,h:460,make:mkEditor},
  calc:{t:'Calculator',c:'#52525b',w:310,h:460,make:mkCalc},
  settings:{t:'Settings',c:'#475569',w:740,h:520,make:mkSettings},
- system:{t:'System',c:'#e11d48',w:600,h:500,make:mkSystem}
+ system:{t:'System',c:'#e11d48',w:600,h:500,make:mkSystem},
+ chat:{t:'Chat with IT',c:'#0d9488',w:430,h:560,make:mkChat,managed:true}
 };
+/* Apps that need Slate Server (managed) only show on PCs that booted from one */
+const shownApps=()=>Object.entries(APPS).filter(([k,a])=>!a.managed||FL.st?.enabled);
 
 function addFile(name,kb,dir,text){
  let n=name,i=2;const dot=name.lastIndexOf('.');
@@ -855,15 +947,15 @@ function close(w){if(w.guard&&w.guard())return;w.dropViews?.();w.el.remove();S.w
 function renderTasks(){const top=browserOnTop();$('#tasks').innerHTML=[...S.wins.values()].map(w=>`<button class="tk${S.act===w.id&&!w.min&&!top?' on':''}${w.min?' mn':''}" data-id="${w.id}" title="${esc(w.title)}"><span class="mini" style="background:${APPS[w.app].c}">${ic(w.app,13)}</span><span class="tt">${esc(w.title)}</span></button>`).join('')
  +[...XW.values()].map(x=>`<button class="tk xw${x.id===XFRONT?' on':''}${x.min?' mn':''}" data-x="${x.id}" title="${esc(xwTitle(x.title))}"><span class="mini">${ic('browser',13)}</span><span class="tt">${esc(xwTitle(x.title))}</span></button>`).join('')}
 function openUrl(u){if(NATIVE){closeMenu();window.slate.browser.open(u);return}const b=[...S.wins.values()].reverse().find(w=>w.app==='browser');if(b){b.newTab(u);focus(b)}else open('browser',u)}
-function openApp(app,arg){if(app==='settings'||app==='system'||app==='files'){const ex=[...S.wins.values()].find(w=>w.app===app);if(ex){if(app==='settings'&&arg){ex.tab=arg;ex.redraw()}if(app==='files'&&arg){ex.dir=arg;ex.refresh()}focus(ex);closeMenu();return}}open(app,arg)}
+function openApp(app,arg){if(app==='settings'||app==='system'||app==='files'||app==='chat'){const ex=[...S.wins.values()].find(w=>w.app===app);if(ex){if(app==='settings'&&arg){ex.tab=arg;ex.redraw()}if(app==='files'&&arg){ex.dir=arg;ex.refresh()}focus(ex);closeMenu();return}}open(app,arg)}
 
 /* ---------- shell chrome ---------- */
 function applyTheme(){$('#desk').style.background=S.img?`#000 center/cover no-repeat url("${S.img}")`:WALLS[S.wall].bg;document.documentElement.style.setProperty('--acc',S.acc);document.body.classList.toggle('wl',S.style==='light')}
-function renderIcons(){$('#icons').innerHTML=Object.entries(APPS).map(([k,a])=>`<button class="di" data-app="${k}"><span class="tile" style="background:${a.c}">${ic(k,26)}</span><span>${a.t}</span></button>`).join('')}
+function renderIcons(){$('#icons').innerHTML=shownApps().map(([k,a])=>`<button class="di" data-app="${k}"><span class="tile" style="background:${a.c}">${ic(k,26)}</span><span>${a.t}</span></button>`).join('')}
 function renderMenu(){
  const sites=CONFIG.pinned.map(u=>siteFor(u)).filter(Boolean);
  $('#menu').innerHTML=`<form id="mq"><input aria-label="Search the web or open a site" placeholder="Search the web or type a site" autocomplete="off"></form>
- <h4>Apps</h4><div class="mg">${Object.entries(APPS).map(([k,a])=>`<button data-app="${k}"><span class="fav" style="background:${a.c}">${ic(k,20)}</span>${a.t}</button>`).join('')}</div>
+ <h4>Apps</h4><div class="mg">${shownApps().map(([k,a])=>`<button data-app="${k}"><span class="fav" style="background:${a.c}">${ic(k,20)}</span>${a.t}</button>`).join('')}</div>
  ${flLinks().length?`<h4>From IT</h4><div class="mg">${flLinks().map(l=>`<button data-u="${esc(l.url)}" title="${esc(l.url)}"><span class="fav" style="background:#dc2626">${ic('link',20)}</span>${esc(l.title)}</button>`).join('')}</div>`:''}
  <h4>Web apps</h4><div class="mg">${sites.map(s=>`<button data-u="${esc(s.u)}"><span class="fav" style="background:${s.c}">${s.n[0]}</span>${s.n}</button>`).join('')}</div>
  <div class="mf"><button data-p="end">End session</button><button data-p="restart">Restart</button><button data-p="shutdown" class="sd">Shut down</button></div>`;
@@ -979,6 +1071,8 @@ $('#usbT').onclick=()=>openApp('files','USB');
 $('#ageT').onclick=()=>openApp('settings','about');
 $('#msgT').onclick=()=>showMessages();
 $('#rmtT').onclick=()=>window.slate.remote.stop();
+$('#chatT').onclick=()=>openChat();
+$('#camT').onclick=()=>privTip('cam');$('#micT').onclick=()=>privTip('mic');
 $('#volT').onclick=async()=>{const p=$('#volPop');if(!p.hidden){p.hidden=true;return}raise();await refreshAudio();drawVolPop();p.hidden=false};
 document.addEventListener('pointerdown',e=>{const p=$('#volPop');if(!p.hidden&&!e.target.closest('#volPop,#volT'))p.hidden=true});
 $('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
@@ -1004,7 +1098,9 @@ if(NATIVE){
  sl.onFleet(st=>{FL.st=st;processFleet()});
  sl.onRemoteAsk(remoteAsk);
  sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});
- sl.onRemoteState(remoteState);sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
+ sl.onRemoteState(remoteState);
+ sl.onPrivacy(privacyState);sl.privacy().then(privacyState);
+ sl.onChat(chatState);sl.chat.state().then(chatState);sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
  sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
  sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});

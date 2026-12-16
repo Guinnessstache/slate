@@ -144,13 +144,14 @@ class Netboot:
         on = bool(nb.get("enabled")) and iface is not None and default_tag and self.ready(default_tag)
         ip = iface["ip"] if iface else "0.0.0.0"
         timeout = max(0, min(60, int(nb.get("timeout", 5))))
+        local_first = nb.get("default") == "local"     # "normal day": PCs go on to their own disk
 
         if default_tag and self.ready(default_tag):
             args = json.loads((self.image_dir(default_tag) / "boot.json").read_text())["args"]
             base = f"/images/{default_tag}"
             # fetch= makes live-boot download the system image into RAM over HTTP
             kargs = f"{args} fetch=http://{ip}{':' + str(self.http_port) if self.http_port != 80 else ''}{base}/filesystem.squashfs slate.server=https://{ip}{':' + str(self.api_port) if self.api_port != 443 else ''}" + (f" slate.pin={self.pin}" if self.pin else "")
-            grub = (f"# Written by Slate Server. Changes here are overwritten.\nset default=0\nset timeout={timeout}\n"
+            grub = (f"# Written by Slate Server. Changes here are overwritten.\nset default={1 if local_first else 0}\nset timeout={timeout}\n"
                     f"menuentry \"Slate {default_tag}\" {{\n"
                     f"    echo 'Loading Slate {default_tag} from {ip}...'\n"
                     # HTTP is far faster than TFTP for the ~120 MB initrd; fall back to
@@ -166,7 +167,7 @@ class Netboot:
                     f"        initrd {base}/initrd.img\n"
                     f"    fi\n}}\n"
                     f"menuentry \"Boot from this PC's own disk\" {{\n    exit 1\n}}\n")
-            pxe = (f"# Written by Slate Server. Changes here are overwritten.\nDEFAULT slate\nPROMPT 0\n"
+            pxe = (f"# Written by Slate Server. Changes here are overwritten.\nDEFAULT {'local' if local_first else 'slate'}\nPROMPT 0\n"
                    f"TIMEOUT {timeout * 10}\nLABEL slate\n  KERNEL {base.lstrip('/')}/vmlinuz\n"
                    f"  INITRD {base.lstrip('/')}/initrd.img\n  APPEND {kargs}\nLABEL local\n  LOCALBOOT 0\n")
         else:

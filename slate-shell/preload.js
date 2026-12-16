@@ -58,6 +58,16 @@ contextBridge.exposeInMainWorld('slate', {
     seen: (id) => ipcRenderer.send('fleet:seen', id),
   },
   onFleet: (f) => on('fleet', f),
+  // chat with IT (Slate Server)
+  chat: {
+    state: () => ipcRenderer.invoke('chat:state'),
+    send: (text, name, where) => ipcRenderer.invoke('chat:send', text, name, where),
+    window: (open) => ipcRenderer.send('chat:window', open),
+  },
+  onChat: (f) => on('chat', f),
+  // camera and mic in use
+  privacy: () => ipcRenderer.invoke('privacy:state'),
+  onPrivacy: (f) => on('privacy', f),
   // remote assist: IT asks to see or control this screen
   remote: {
     answer: (id, allow) => ipcRenderer.send('remote:answer', id, allow),

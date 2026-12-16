@@ -70,6 +70,22 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 .lv.info{background:#3b82f622;color:#93c5fd}.lv.warning{background:#eab30822;color:#facc15}.lv.urgent{background:#ef444426;color:#fca5a5}
 .msgtext{white-space:pre-wrap;margin:6px 0 4px}
 .on-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:8px}.on-dot.on{background:var(--ok)}
+.chatwrap{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px;min-height:520px}
+@media(max-width:760px){.chatwrap{grid-template-columns:1fr}}
+.clist{display:flex;flex-direction:column;gap:6px;max-height:620px;overflow:auto}
+.clist button{text-align:left;display:block;width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg3)}
+.clist button.on{border-color:var(--acc);background:var(--accs)}.clist small{display:block;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clist .un{float:right;background:var(--acc);color:#fff;border-radius:999px;font-size:12px;padding:0 7px}
+.thread{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;min-height:520px;overflow:hidden}
+.thread .th{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.thread .th .grow{flex:1;min-width:0}
+.msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px;max-height:460px}
+.bub{max-width:75%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bub small{display:block;font-size:11px;opacity:.7;margin-top:3px}
+.bub.pc{align-self:flex-start;background:var(--bg3)}.bub.it{align-self:flex-end;background:var(--acc);color:#fff}
+.bub.system{align-self:center;background:none;color:var(--mut);font-size:13px;text-align:center}
+.compose{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}.compose textarea{min-height:44px;height:44px;flex:1}
+#tabs .cnt{background:var(--acc);color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:5px}
 #rDlg,#viewer{position:fixed;inset:0;z-index:50;background:#000b;display:grid;place-items:center;padding:16px}
 #rDlg .box{width:min(520px,100%);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:22px}
 #rDlg h2{margin:0 0 6px}
@@ -128,6 +144,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
       <button data-t="netboot">Network boot</button>
       <button data-t="pcs">PCs</button>
       <button data-t="messages">Messages</button>
+      <button data-t="chat">Chat</button>
       <button data-t="settings">Settings</button>
       <button data-t="activity">Activity</button>
     </nav>
@@ -148,9 +165,11 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
       <form id="fNet" class="row">
         <label>Network boot<select name="enabled"><option value="1">On</option><option value="0">Off</option></select></label>
         <label>Serve PCs on<select name="iface"></select></label>
+        <label>When a PC network-boots<select name="default"><option value="slate">Start Slate</option><option value="local">Start the PC's own system</option></select></label>
         <label>Boot menu wait <small>(seconds)</small><input name="timeout" type="number" min="0" max="60"></label>
         <button class="pri">Save</button>
       </form>
+      <p class="note"><b>Start the PC's own system</b> is for normal days on PCs set to network-boot first: the Slate menu shows for the wait time above, then the PC goes on to Windows (or whatever is on its disk). Switch it to <b>Start Slate</b> on an incident day and every PC that restarts or is woken comes up in Slate.</p>
       <p class="note">PCs boot the <b>default image</b> from the Images page. Your network's own DHCP server keeps handing out addresses: this server only answers PCs that ask for a network boot (proxy DHCP), so nothing changes for anything else on the network.</p>
     </div>
     <div class="card"><h2>PCs booting now</h2><div class="tbl"><table id="nActive"></table></div></div>
@@ -171,8 +190,8 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 
   <main id="pPcs" hidden>
     <div class="card">
-      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate PCs <span class="badge" id="fCount"></span></h2><button id="bForget">Remove offline PCs</button></div>
-      <p class="mut" style="margin:0 0 8px">PCs that booted Slate from this server check in every 15 seconds. A PC that misses three check-ins shows as offline. The list starts over when the server restarts.</p>
+      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate PCs <span class="badge" id="fCount"></span></h2><span class="row" style="gap:8px"><button id="bWakeAll">Wake all offline PCs</button><button id="bForget">Remove offline PCs</button></span></div>
+      <p class="mut" style="margin:0 0 8px">PCs that booted Slate from this server check in every 15 seconds; one that misses three check-ins shows as offline. The server remembers every PC, so <b>Wake</b> can switch an offline one back on, if Wake-on-LAN is turned on in its firmware. A woken PC starts whatever its boot order says: network-boot first to come up in Slate.</p>
       <div class="tbl"><table id="fList"></table></div>
     </div>
   </main>
@@ -202,6 +221,14 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
         <label style="flex:2">Address<input name="url" required placeholder="https://status.example.org"></label>
         <button class="pri">Add link</button>
       </form>
+    </div>
+  </main>
+
+  <main id="pChat" hidden>
+    <div class="card">
+      <h2>Chat with Slate PCs</h2>
+      <p class="mut" style="margin:0 0 12px">People on Slate PCs can open <b>Chat with IT</b> from the Start menu. You can also start a chat from the PCs page. A chat belongs to one Slate session: when the person ends their session, the chat closes. Chats are kept in memory and cleared when the server restarts.</p>
+      <div class="chatwrap"><div class="clist" id="cList"></div><div class="thread" id="cThread"><div class="msgs mut" style="justify-content:center;align-items:center">Pick a chat.</div></div></div>
     </div>
   </main>
 
@@ -308,8 +335,8 @@ $('#fPw').onsubmit=async e=>{e.preventDefault();const f=e.target;
 let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
-  for(const p of ['overview','images','netboot','pcs','messages','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
-  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();refresh()};
+  for(const p of ['overview','images','netboot','pcs','messages','chat','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();if(tab==='chat')loadChats();refresh()};
 
 /* ---- status ---- */
 let ST=null,remote=null,timer=null,UPDATING=false,PAGE_VER=null,UPD=null;
@@ -348,6 +375,7 @@ function draw(){
   if(remote)drawRemote();
   drawNet();drawUpdOverview();drawFleetOverview();
   if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs(true);
+  drawChatBadge();
   if(tab==='settings'&&(UPDATING||UPD?.status?.state==='running'))loadUpdate();
 }
 
@@ -369,10 +397,11 @@ async function loadPcs(){
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
       <td>${c.ram_mb?(c.ram_mb/1024).toFixed(1)+' GB':'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
-      <td class="act">${!c.online?`<button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}</td></tr>`).join('')
+      <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}</td></tr>`).join('')
       :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
   }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
 }
+$('#bWakeAll').onclick=async()=>{try{const r=await api('clients/wake',{offline:true});toast(`Sent a wake-up to ${r.woken} PC${r.woken==1?'':'s'}. They show as online once Slate is up.`);loadPcs()}catch(e){toast(e.message)}};
 $('#bForget').onclick=async()=>{try{const r=await api('clients/forget',{offline:true});toast(`Removed ${r.removed} offline PC${r.removed==1?'':'s'}`);loadPcs()}catch(e){toast(e.message)}};
 let MSGS=null;
 async function loadMsgs(quiet){
@@ -400,9 +429,57 @@ document.addEventListener('click',async e=>{
     if((v=g('end'))){if(!confirm('End this message on every Slate PC?'))return;await api('messages/end',{id:v});toast('Message ended');loadMsgs()}
     else if((v=g('unlink'))){await api('links/remove',{id:v});toast('Link removed');loadMsgs()}
     else if((v=g('forget'))){await api('clients/forget',{id:v});loadPcs()}
+    else if((v=g('chat'))){CH.sel=v;CH.n=0;$('#tabs [data-t=chat]').click()}
+    else if((v=g('wake'))){await api('clients/wake',{id:v});toast('Wake-up sent');loadPcs()}
     else if((v=g('rview'))||(v=g('rctl'))){openRemoteDlg(v,e.target.closest('button').dataset.host,!!g('rctl'))}
   }catch(err){toast(err.message)}
 });
+
+/* ---- chat with Slate PCs ---- */
+const CH={sel:null,n:0,list:[],cur:null,unread:0,timer:null};
+function drawChatBadge(){
+  const u=ST.chats?.unread||0,b=$('#tabs [data-t=chat]');
+  b.innerHTML='Chat'+(u?`<span class="cnt">${u}</span>`:'');
+  document.title=(u?`(${u}) `:'')+'Slate Server';
+  if(u>CH.unread&&tab!=='chat')toast(`New chat message from a Slate PC`);
+  CH.unread=u;
+}
+async function loadChats(){
+  clearTimeout(CH.timer);if(tab!=='chat')return;
+  try{const r=await api('chats');CH.list=r.chats;
+    if(!CH.sel&&r.chats[0])CH.sel=r.chats[0].mac;
+    const pending=CH.sel&&!r.chats.some(c=>c.mac===CH.sel);
+    $('#cList').innerHTML=(pending?`<button class="on" data-csel="${esc(CH.sel)}"><b>New chat</b><small>${esc(CH.sel)}</small></button>`:'')
+      +(r.chats.length?r.chats.map(c=>`<button class="${c.mac===CH.sel?'on':''}" data-csel="${esc(c.mac)}">${c.unread?`<span class="un">${c.unread}</span>`:''}<b>${esc(c.name||c.host)}</b>${c.name?` <small style="display:inline">${esc(c.host)}</small>`:''}<small>${c.state==='open'?(c.online?'':'PC offline · '):'Closed · '}${esc(c.last)}</small></button>`).join('')
+      :(pending?'':'<p class="mut" style="margin:0">No chats yet.</p>'));
+    if(CH.sel)await loadThread();
+  }catch(e){}
+  CH.timer=setTimeout(loadChats,1500);
+}
+async function loadThread(){
+  const mac=CH.sel;let ch=null;
+  try{ch=await api('chats/'+mac)}catch(e){ch=null}
+  if(mac!==CH.sel)return;
+  const pc=(await api('clients').catch(()=>({clients:[]}))).clients.find(c=>c.mac===mac);
+  const title=ch?(ch.name||ch.host):(pc?.hostname||mac);
+  const sub=ch?[ch.name?ch.host:'',ch.where].filter(Boolean).join(' · '):'Start a chat: your message pops up on the PC.';
+  const open=!ch||ch.state==='open';
+  const t=$('#cThread'),typing=document.activeElement===$('#cText');
+  const draft=$('#cText')?.value||'';
+  const key=JSON.stringify([mac,ch?.n,ch?.state]);
+  if(t.dataset.key===key)return;
+  t.dataset.key=key;
+  t.innerHTML=`<div class="th"><div class="grow"><b>${esc(title)}</b><br><small class="mut">${esc(sub)}</small></div>${ch&&ch.state==='open'?'<button class="danger" id="cEnd">End chat</button>':''}</div>
+    <div class="msgs" id="cMsgs">${ch?ch.msgs.map(m=>`<div class="bub ${m.from}">${esc(m.text)}${m.from==='system'?'':`<small>${m.from==='it'?esc(m.by)+' · ':''}${new Date(m.t*1000).toLocaleTimeString([],{timeStyle:'short'})}</small>`}</div>`).join(''):''}</div>
+    ${open||(pc&&pc.online)?`<form class="compose" id="fChat"><textarea id="cText" maxlength="1000" placeholder="${ch&&ch.state==='open'?'Write a reply':'Write a message to start a new chat'}"></textarea><button class="pri">Send</button></form>`:''}`;
+  const tx=$('#cText');if(tx){tx.value=draft;if(typing)tx.focus();tx.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#fChat').requestSubmit()}}}
+  const ms=$('#cMsgs');ms.scrollTop=ms.scrollHeight;
+  if(ch?.unread){api('chats/'+mac+'/read',{}).catch(()=>{});$(`#cList [data-csel="${mac}"] .un`)?.remove()}
+  const f=$('#fChat');if(f)f.onsubmit=async e=>{e.preventDefault();const v=tx.value.trim();if(!v)return;
+    try{await api('chats/'+mac,{text:v});tx.value='';t.dataset.key='';loadThread()}catch(err){toast(err.message)}};
+  const end=$('#cEnd');if(end)end.onclick=async()=>{if(!confirm('End this chat? The person sees that you ended it.'))return;try{await api('chats/'+mac+'/close',{});t.dataset.key='';loadThread()}catch(err){toast(err.message)}};
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-csel]');if(b){CH.sel=b.dataset.csel;$('#cThread').dataset.key='';loadChats()}});
 
 /* ---- remote assist: noVNC through the server ---- */
 let RDLG=null,RS=null;
@@ -507,7 +584,9 @@ function netSummary(){
   if(!ST.settings.netboot.enabled)return ['','Off. Turn it on to let PCs on this network boot Slate.'];
   if(n.dnsmasq!=='active')return ['wait',`On, but the boot service is ${esc(n.dnsmasq)}. See the boot service log on the Network boot page.`];
   const i=n.interfaces.find(x=>x.name===ST.settings.netboot.iface)||n.interfaces[0];
-  return ['on',`On: PCs on ${i?esc(i.network)+'/'+i.prefix:'this network'} boot <b>${esc(d)}</b>`];
+  return ['on',ST.settings.netboot.default==='local'
+    ?`On: PCs on ${i?esc(i.network)+'/'+i.prefix:'this network'} show the Slate menu, then <b>start their own system</b> unless someone picks Slate`
+    :`On: PCs on ${i?esc(i.network)+'/'+i.prefix:'this network'} boot <b>${esc(d)}</b>`];
 }
 function drawNet(){
   const n=ST.netboot;if(!n)return;
@@ -520,6 +599,7 @@ function drawNet(){
     f.iface.innerHTML=n.interfaces.map(i=>`<option value="${esc(i.name)}">${esc(i.name)}: ${esc(i.ip)} (${esc(i.network)}/${i.prefix})</option>`).join('')||'<option value="">No network</option>';
     f.iface.value=ST.settings.netboot.iface||n.interfaces[0]?.name||'';
     f.timeout.value=ST.settings.netboot.timeout;
+    f.default.value=ST.settings.netboot.default||'slate';
   }
   const i=n.interfaces.find(x=>x.name===f.iface.value)||n.interfaces[0];$('#nIp').textContent=i?i.ip:"this server's IP";
   $('#nActive').innerHTML=n.active.length?'<tr><th>PC</th><th>Image</th><th>Progress</th><th>Speed</th></tr>'+n.active.map(a=>{
@@ -530,7 +610,7 @@ function drawNet(){
     :'<tr><td class="mut">No PC has booted from this server yet.</td></tr>';
 }
 $('#fNet').onsubmit=async e=>{e.preventDefault();const f=e.target;
-  try{await api('netboot',{enabled:f.enabled.value==='1',iface:f.iface.value,timeout:+f.timeout.value});toast(f.enabled.value==='1'?'Network boot is on':'Network boot is off');refresh()}catch(err){toast(err.message)}};
+  try{await api('netboot',{enabled:f.enabled.value==='1',iface:f.iface.value,timeout:+f.timeout.value,default:f.default.value});toast(f.enabled.value==='1'?'Network boot is on':'Network boot is off');refresh()}catch(err){toast(err.message)}};
 $('#bLog').onclick=async()=>{try{const r=await api('netboot/log');const l=$('#nLog');l.hidden=false;l.textContent=r.lines.join('\n');l.scrollTop=l.scrollHeight}catch(err){toast(err.message)}};
 async function loadRemote(){
   $('#iRemote').innerHTML='<tr><td class="mut">Asking GitHub…</td></tr>';

@@ -249,7 +249,12 @@ ipcMain.on('dl:delete', (e, name) => {
 
 /* ---------- the stateless parts ---------- */
 async function wipeAll() {
-  // a new session means a new person: whatever they were sharing with IT stops
+  // a new session means a new person: their chat with IT ends (the server closes it when it sees the
+  // new session key) and whatever they were sharing with IT stops
+  FLEET.session = newSessionKey();
+  Object.assign(CHAT, { n: 0, msgs: [], state: 'none', win: false });
+  send('chat', chatPublic());
+  if (FLEET.srv) setTimeout(() => checkIn(true).catch(() => {}), 500);      // tell the server now
   if (RMT.cur) await (RMT.cur.state === 'asking' ? remoteAnswer(RMT.cur.id, false, false) : remoteStop(RMT.cur, { state: 'stopped' }));
   await closeBrowser();
   for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.destroy();
@@ -365,6 +370,63 @@ ipcMain.handle('audio:set', async (e, kind, change) => {
   if (typeof change.muted === 'boolean') await run(WPCTL, ['set-mute', target, change.muted ? '1' : '0']);
   return true;
 });
+
+/* ---------- camera and mic in use: shown in the taskbar ---------- */
+// Mic (and PipeWire camera use): any recording stream in PipeWire's graph, with the app that owns it.
+// Camera: any process of this session with a /dev/video* device open (Chromium opens it directly).
+// PipeWire's own services are skipped: they only hold a device for an app already counted above.
+const PRIV_PWDUMP = process.env.SLATE_PWDUMP || PWDUMP;
+const CAM_DEV = new RegExp(process.env.SLATE_CAM_DEV || '^/dev/video\\d+$');
+const appLabel = (name) => {
+  const n = String(name || '').toLowerCase();
+  if (/chrom|chrome/.test(n)) return 'the browser';
+  if (/electron|slate/.test(n)) return 'Slate';
+  return String(name || 'an app').slice(0, 40);
+};
+function cameraUsers() {
+  const users = new Set();
+  let pids = [];
+  try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch (_) { return []; }
+  for (const pid of pids) {
+    let fds;
+    try { fds = fs.readdirSync(`/proc/${pid}/fd`); } catch (_) { continue; }     // other users' processes: not ours
+    for (const fd of fds) {
+      let target;
+      try { target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch (_) { continue; }
+      if (!CAM_DEV.test(target)) continue;
+      let comm = '';
+      try { comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
+      if (!/^(pipewire|wireplumber)/.test(comm)) users.add(appLabel(comm));
+      break;
+    }
+  }
+  return [...users];
+}
+async function streamUsers() {
+  if (!fs.existsSync(PRIV_PWDUMP)) return { mic: [], cam: [] };
+  const r = await run(PRIV_PWDUMP, [], 5000);
+  let list; try { list = JSON.parse(r.out); } catch (_) { return { mic: [], cam: [] }; }
+  const out = { mic: new Set(), cam: new Set() };
+  for (const o of list) {
+    const pr = o.type === 'PipeWire:Interface:Node' && o.info && o.info.props;
+    if (!pr) continue;
+    const who = appLabel(pr['application.name'] || pr['application.process.binary'] || pr['node.name']);
+    if (pr['media.class'] === 'Stream/Input/Audio') out.mic.add(who);
+    if (pr['media.class'] === 'Stream/Input/Video') out.cam.add(who);
+  }
+  return { mic: [...out.mic], cam: [...out.cam] };
+}
+let privLast = '';
+async function privacyPoll() {
+  try {
+    const s = await streamUsers();
+    const st = { camera: [...new Set([...cameraUsers(), ...s.cam])], mic: s.mic };
+    const key = JSON.stringify(st);
+    if (key !== privLast) { privLast = key; send('privacy', st); }
+  } catch (_) {}
+  setTimeout(privacyPoll, 2000);
+}
+ipcMain.handle('privacy:state', (e) => (fromShell(e) ? JSON.parse(privLast || '{"camera":[],"mic":[]}') : null));
 
 /* ---------- Bluetooth: BlueZ through bluetoothctl (Slate image only) ---------- */
 // Pairings live in /var/lib/bluetooth on the RAM overlay, so they are forgotten at power-off.
@@ -658,15 +720,16 @@ function fleetServer() {
   if (u.protocol !== 'https:' || !/^[0-9a-f]{64}$/.test(pin)) return null;
   return { url: u.origin, host: u.hostname, port: +u.port || 443, pin };
 }
-const FLEET = { srv: fleetServer(), connected: false, fails: 0, messages: [], links: [], seen: new Set(), skew: 0, error: null };
+const newSessionKey = () => require('crypto').randomBytes(12).toString('hex');
+const FLEET = { session: newSessionKey(), mac: null, srv: fleetServer(), connected: false, fails: 0, messages: [], links: [], seen: new Set(), skew: 0, error: null };
 
 // POST JSON over TLS, but only after checking the certificate against the pin
-function pinnedPost(srv, urlPath, body) {
+function pinnedPost(srv, urlPath, body, ms = 10000) {
   return new Promise((resolve, reject) => {
     const data = Buffer.from(JSON.stringify(body));
     const sock = tls.connect({ host: srv.host, port: srv.port, rejectUnauthorized: false });
     const fail = (e) => { clearTimeout(timer); sock.destroy(); reject(e); };
-    const timer = setTimeout(() => fail(new Error('timed out')), 10000);
+    const timer = setTimeout(() => fail(new Error('timed out')), ms);
     sock.once('error', fail);
     sock.once('secureConnect', () => {
       const fp = String(sock.getPeerCertificate().fingerprint256 || '').replace(/:/g, '').toLowerCase();
@@ -718,20 +781,22 @@ function cleanFleet(r) {
   return { messages, links };
 }
 let fleetLast = '';
-async function checkIn() {
+async function checkIn(once) {
   let wait = 15;
   const nic = fleetNic(FLEET.srv.host);
   if (nic) {
     const mac = nic.mac.toLowerCase(), host = os.hostname();
+    FLEET.mac = mac;
     try {
       const r = await pinnedPost(FLEET.srv, '/api/client/checkin', {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
         image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
-        features: fs.existsSync(WAYVNC) ? ['remote'] : [],
+        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat'], session: FLEET.session,
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
       if (r.remote) remoteOffer(r.remote);
+      if (r.chat && r.chat.last > CHAT.n) chatKick();
       if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;
       const ids = new Set(FLEET.messages.map((m) => m.id));
       for (const id of FLEET.seen) if (!ids.has(id)) FLEET.seen.delete(id);
@@ -744,9 +809,62 @@ async function checkIn() {
   }
   const st = JSON.stringify(fleetState());
   if (st !== fleetLast) { fleetLast = st; send('fleet', fleetState()); }
-  setTimeout(checkIn, wait * 1000);
+  if (!once) setTimeout(checkIn, wait * 1000);
 }
 ipcMain.handle('fleet:state', (e) => (fromShell(e) ? fleetState() : null));
+
+// ---------- chat with IT ----------
+// One conversation per Slate session, held by the server. While a chat is open (or its window is),
+// the shell keeps one request waiting at the server (up to 25 s), so replies arrive at once.
+const CHAT = { n: 0, msgs: [], state: 'none', win: false, loop: false };
+const chatPublic = () => ({ enabled: !!FLEET.srv, state: CHAT.state, msgs: CHAT.msgs, connected: FLEET.connected });
+function chatMerge(r) {
+  if (!r || typeof r !== 'object') return;
+  const str = (v, n) => String(v == null ? '' : v).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').slice(0, n);
+  const fresh = (Array.isArray(r.msgs) ? r.msgs : []).filter((m) => +m.n > CHAT.n && ['pc', 'it', 'system'].includes(m.from))
+    .map((m) => ({ n: +m.n, from: m.from, by: str(m.by, 40), text: str(m.text, 1000), t: +m.t || 0 }));
+  if (r.state === 'none' && CHAT.state !== 'none') { CHAT.n = 0; CHAT.msgs = []; }
+  CHAT.msgs = CHAT.msgs.concat(fresh).slice(-300);
+  if (fresh.length) CHAT.n = fresh[fresh.length - 1].n;
+  CHAT.state = ['open', 'closed', 'none'].includes(r.state) ? r.state : CHAT.state;
+  if (fresh.length || r.state) send('chat', chatPublic());
+}
+function chatPost(extra, ms) {
+  return pinnedPost(FLEET.srv, '/api/client/chat', { id: FLEET.mac, session: FLEET.session, since: CHAT.n, ...extra }, ms);
+}
+async function chatLoop() {
+  if (CHAT.loop || !FLEET.srv) return;
+  CHAT.loop = true;
+  const key = FLEET.session;
+  while (FLEET.srv && FLEET.session === key && (CHAT.state === 'open' || CHAT.win)) {
+    try {
+      if (!FLEET.mac) { await new Promise((r) => setTimeout(r, 2000)); continue; }
+      const r = await chatPost({ wait: true }, 35000);
+      if (FLEET.session === key) chatMerge(r);
+      if (CHAT.state !== 'open') await new Promise((res) => setTimeout(res, 4000));   // window open, no chat yet
+    } catch (_) {
+      await new Promise((res) => setTimeout(res, 3000));
+    }
+  }
+  CHAT.loop = false;
+}
+async function chatKick() {
+  try { chatMerge(await chatPost({}, 10000)); } catch (_) {}
+  chatLoop();
+}
+ipcMain.handle('chat:state', (e) => (fromShell(e) ? chatPublic() : null));
+ipcMain.on('chat:window', (e, open) => { if (fromShell(e)) { CHAT.win = !!open; if (open) chatKick(); } });
+ipcMain.handle('chat:send', async (e, text, name, where) => {
+  if (!fromShell(e) || !FLEET.srv || !FLEET.mac) return { ok: false, err: "Slate Server can't be reached right now." };
+  try {
+    const r = await chatPost({ send: String(text || '').slice(0, 1000), name: String(name || '').slice(0, 60), where: String(where || '').slice(0, 80) }, 10000);
+    if (r.error) return { ok: false, err: r.error };
+    chatMerge(r); chatLoop();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, err: /answered 429/.test(err.message) ? 'Too many messages. Wait a minute.' : "The message couldn't be sent. Is the network up?" };
+  }
+});
 
 // ---------- remote assist: share this screen with IT through Slate Server ----------
 // wayvnc listens on a Unix socket in this session's private folder (nothing on the network). The
@@ -870,6 +988,7 @@ function sweepOldSessions() {
 app.whenReady().then(() => {
   sweepOldSessions(); createWindow(); startToplevels(); startControl();
   if (FLEET.srv) setTimeout(checkIn, 3000);
+  if (process.platform === 'linux') setTimeout(privacyPoll, 1500);
 });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { try { tl?.kill(); } catch (_) {} });

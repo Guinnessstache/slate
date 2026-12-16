@@ -1,15 +1,15 @@
-# Slate Server (steps 1–4 of 5)
+# Slate Server
 
 The management server for network-booting PCs into Slate during an emergency. It runs on a small
 Debian 13 machine or VM on the same network as the PCs, and you manage it from a browser.
 
 **Built so far:** the web UI over HTTPS, sign-in with a forced password change, pulling Slate images
 from GitHub with a SHA-256 check, uploading an ISO for servers with no internet, choosing the default
-boot image, an activity log (step 1), **network boot** for UEFI and legacy BIOS PCs (step 2), the
-**PC list, broadcast messages and incident links** (step 3), **remote desktop** (step 4), and **updates from the dashboard** (from
-step 5).
-**Not yet:** Wake-on-LAN and backup (step 5). The full design is on
-the project's plan board.
+boot image, an activity log, **network boot** for UEFI and legacy BIOS PCs, the **PC list**,
+**broadcast messages and incident links**, **remote desktop**, **chat with IT**, **Wake-on-LAN**, and
+**updates from the dashboard**.
+**Not yet:** backup and restore of the server's settings. The full design is on the project's plan
+board.
 
 ## Install from the ISO (recommended)
 
@@ -92,7 +92,8 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 | **Overview** | Address, version, disk space, and which image PCs will boot |
 | **Images** | Slate releases from GitHub (Stable, Monthly or both). **Download** fetches `SHA256SUMS` first, then the ISO, and keeps it only if the SHA-256 matches. **Upload an ISO** for a server with no internet; paste the SHA-256 to have it checked. **Make default** picks what PCs boot |
 | **Network boot** | Turn network boot on, pick the network port to serve, set how long the boot menu waits. Shows PCs downloading Slate right now, recent boots, and the boot service log |
-| **PCs** | Every Slate PC that booted from this server: name, model, address, MAC, Slate version, memory, uptime, online or offline. **View** and **Control** open its screen in the dashboard |
+| **PCs** | Every Slate PC that has booted from this server (remembered across restarts): name, model, address, MAC, Slate version, memory, uptime, online or offline. **View** and **Control** open its screen in the dashboard; **Chat** starts a chat; **Wake** switches an offline one on |
+| **Chat** | Chats with people on Slate PCs, with an unread count on the tab |
 | **Messages** | Send a message to every Slate PC (Info, Warning or Urgent, ending after a set time or when you end it), see how many PCs have seen it. Manage the **incident links** in every PC's Start menu |
 | **Settings** | **Slate Server software**: the installed version, whether a newer one is out, what's in it, and **Update**. Also the release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
 | **Activity** | Every sign-in, failed sign-in and change, with time and IP address |
@@ -145,6 +146,41 @@ only) and open in the browser. A PC that loses the server keeps showing what it 
 The check-in needs no sign-in, so the server treats it as untrusted: it accepts only a MAC address
 as the ID, caps every field's length, rate-limits each address, and keeps at most 5,000 PCs. The PC
 list is kept in memory and starts over when the server restarts; messages and links are saved.
+
+## Wake-on-LAN and "When a PC network-boots"
+
+**Wake** on the PCs page (or **Wake all offline PCs**) sends a Wake-on-LAN packet to the PC's MAC
+address: to the broadcast address of the subnet it was last on, of the network-boot interface's
+subnet, and to 255.255.255.255, on UDP ports 9 and 7. The server remembers every PC that has checked
+in (`/var/lib/slate-server/pcs.json`: name, model, MAC, last address and Slate version), so this works
+after a restart too. For it to work, Wake-on-LAN must be on in the PC's firmware (on MSI boards: Wake
+Up Event Setup → Resume By PCI-E/Networking Device, with ErP Ready off), and the PC needs power and a
+cable. A woken PC starts whatever its boot order says.
+
+That's where the **When a PC network-boots** setting on the Network boot page comes in:
+- **Start Slate** (the default): PCs that network-boot start Slate after the menu wait.
+- **Start the PC's own system**: the Slate menu shows for the wait time, then the PC goes on to its own
+  disk (GRUB's `exit`, so the firmware moves to its next boot entry; PXELINUX's `LOCALBOOT 0`).
+
+So PCs can be set to network-boot first permanently and still start Windows normally; on an incident
+day, switch to **Start Slate** and every PC that restarts, or that you wake, comes up in Slate.
+
+## Chat with IT
+
+On Slate PCs that booted from this server (Slate v0.7.0 or newer), **Chat with IT** is in the Start
+menu and on the desktop. The person writes a message, optionally with their name and where they are;
+it shows on the **Chat** page with an unread count on the tab (and in the browser tab's title). IT can
+also start a chat from the PCs page; it reaches the PC with its next check-in (within 15 seconds).
+
+While a chat is open, the PC keeps one request waiting at the server (up to 25 seconds) over the
+pinned HTTPS connection, so replies show up within a fraction of a second. When the chat window is
+closed, a new reply shows a notice and a **Message from IT** button in the taskbar.
+
+A chat belongs to one Slate session: the PC makes a new random key at the start of every session and
+sends it with its check-ins. Ending the session closes the chat on the server ("The Slate session on
+this PC ended"), so the next person at that PC never sees it. Chats are kept in the server's memory
+only and are gone when it restarts; the Activity page records who started and ended each chat, not
+what was said. Messages are capped at 1,000 characters, and each PC at 30 messages a minute.
 
 ## Remote desktop
 
@@ -274,6 +310,22 @@ answering only boot requests, using the real Slate v0.4.0 image:
 - The router kept handing out the addresses; Slate Server only added the boot information.
 - The UI showed each download and listed the boot in **Recent boots**.
 - The downloaded system file was byte-for-byte identical, and partial (range) requests worked.
+
+## Tested (chat, Wake-on-LAN)
+
+- **Chat**, with the real Slate shell and the dashboard in Chromium: a chat started on the PC (with a
+  name and room) showed on the Chat page with an unread badge; IT's reply reached the PC in 0.15 s,
+  also with the chat window closed (taskbar button and notice); the person's answer showed in the
+  dashboard in 1.5 s; **End session** on the PC closed the chat on the server within 3 s; a chat IT
+  started from the PCs page reached the PC in 15 s.
+- **Wake-on-LAN**: two PCs checked in, the server restarted and still listed both; **Wake** sent
+  correct 102-byte magic packets to ports 9 and 7, the PC showed "Waking…", and the Activity page
+  logged it. Waking an unknown PC was refused.
+- **When a PC network-boots**: both choices wrote the expected GRUB (`set default=0` / `1`) and
+  PXELINUX (`DEFAULT slate` / `local`) menus, which GRUB's own checker accepts.
+
+Not tested yet: a real PC waking from the packet, and whether its firmware moves on to Windows after
+"Start the PC's own system" (most UEFI firmware does; it depends on the PC).
 
 ## Tested (step 4)
 

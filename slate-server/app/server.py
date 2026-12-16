@@ -29,7 +29,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -48,7 +48,7 @@ DEFAULT_SETTINGS = {
     "keep": 3,                            # images kept on disk (the default one is never removed)
     "api": "https://api.github.com",      # overridable for testing or a mirror
     "default_image": None,
-    "netboot": {"enabled": False, "iface": None, "timeout": 5},
+    "netboot": {"enabled": False, "iface": None, "timeout": 5, "default": "slate"},
 }
 MIN_PASSWORD = 12
 SESSION_HOURS = 8
@@ -380,7 +380,8 @@ def active_messages(s, now=None):
 
 def client_payload(s, mac=None):
     offer = remote_offer(mac) if mac else None
-    return {**({"remote": offer} if offer else {}),"interval": CHECKIN_SECS, "now": time.time(),
+    ch = chat_brief(mac) if mac else None
+    return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),"interval": CHECKIN_SECS, "now": time.time(),
             "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
             "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
 
@@ -407,16 +408,95 @@ def record_checkin(ip, b):
                  image=clean(b.get("image"), 64), model=clean(b.get("model"), 80), ram_mb=num(b.get("ram_mb"), 10 ** 7),
                  uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
                  seen=[clean(x, 16) for x in seen[:50]],
-                 features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else []) if f in ("remote",)])
+                 features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else []) if f in ("remote", "chat")])
+        sess = clean(b.get("session"), 32)
+        if re.fullmatch(r"[0-9a-f]{16,32}", sess or "") and sess != c.get("session"):
+            c["session"] = sess
+            chat_session_changed(mac, c)
+        new = mac not in clients
         clients[mac] = c
+    if new or c.get("hostname") != c.get("_saved_name") or c.get("ip") != c.get("_saved_ip"):
+        c["_saved_name"], c["_saved_ip"] = c.get("hostname"), c.get("ip")
+        pcs_dirty.set()
+    elif time.time() - c.get("_saved_at", 0) > 600:          # keep "last seen" roughly current on disk
+        c["_saved_at"] = time.time()
+        pcs_dirty.set()
     return mac
+
+
+# Known PCs are saved, so the list (and Wake-on-LAN) survives a server restart. Only what's needed to
+# recognise and wake a PC is kept; messages "seen" and uptime live in memory.
+PCS_FILE = DATA / "pcs.json"
+PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features")
+pcs_dirty = threading.Event()
+
+
+def load_pcs():
+    try:
+        saved = json.loads(PCS_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    with lock:
+        for mac, c in list(saved.items())[:MAX_CLIENTS]:
+            if MAC_RE.match(str(mac)) and isinstance(c, dict):
+                clients.setdefault(mac, {**{k: c.get(k) for k in PC_KEEP}, "mac": mac, "uptime": 0, "ram_mb": c.get("ram_mb", 0),
+                                         "seen": [], "boot": "", "last": float(c.get("last") or 0), "hostname": str(c.get("hostname") or "")})
+
+
+def pcs_saver():
+    while True:
+        pcs_dirty.wait()
+        time.sleep(5)                                  # batch a burst of check-ins into one write
+        pcs_dirty.clear()
+        with lock:
+            data = {m: {**{k: c.get(k) for k in PC_KEEP}, "ram_mb": c.get("ram_mb", 0)} for m, c in clients.items()}
+        tmp = PCS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        tmp.replace(PCS_FILE)
+
+
+def wol_packet(mac):
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def wol_targets(last_ip):
+    """Broadcast addresses to send to: the subnet the PC was last on (if this server has an address
+    there), the network-boot interface's subnet, and the plain broadcast address."""
+    out = []
+    try:
+        for i in nb.interfaces():
+            net = ipaddress.ip_network(f"{i['network']}/{i['prefix']}", strict=False)
+            if (last_ip and ipaddress.ip_address(last_ip) in net) or i["name"] == load_state()["settings"]["netboot"].get("iface"):
+                out.append(str(net.broadcast_address))
+    except (ValueError, OSError, KeyError):
+        pass
+    return list(dict.fromkeys(out + ["255.255.255.255"]))
+
+
+def wake(macs):
+    sent = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+        sk.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for mac in macs:
+            with lock:
+                c = clients.get(mac)
+            pkt = wol_packet(mac)
+            for dst in wol_targets(c and c.get("ip")):
+                for port in (9, 7):
+                    try:
+                        sk.sendto(pkt, (dst, port))
+                    except OSError:
+                        pass
+            sent += 1
+    return sent
 
 
 def client_list():
     remote_sweep()                                  # requests for PCs that went away expire here too
     now = time.time()
     with lock:
-        out = [{**c, "online": now - c["last"] < ONLINE_SECS, "remote": remote_for(c["mac"])} for c in clients.values()]
+        out = [{**{k: v for k, v in c.items() if not k.startswith("_")}, "online": now - c["last"] < ONLINE_SECS,
+                "remote": remote_for(c["mac"]), "woken": c.get("_woken", 0)} for c in clients.values()]
     return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
 
 
@@ -424,6 +504,97 @@ def seen_count(mid):
     now = time.time()
     with lock:
         return sum(1 for c in clients.values() if mid in c.get("seen", []) and now - c["last"] < 3600)
+
+
+# ---------------------------------------------------------------- chat with IT
+# One conversation per PC, tied to the Slate session that started it (a key the PC makes at the start
+# of each session and sends with its check-ins). When the session ends, its chat closes, so the next
+# person at that PC never sees it. Chats live in memory only.
+chats = {}                                  # MAC -> chat
+chat_cv = threading.Condition(lock)         # wakes PCs waiting for new messages
+CHAT_MAX_MSGS = 300
+
+
+def chat_session_changed(mac, c):
+    """Called under lock when a PC starts a new Slate session."""
+    ch = chats.get(mac)
+    if ch and ch["state"] == "open" and ch["session"] != c["session"]:
+        chat_add(ch, "system", "", "The Slate session on this PC ended, so this chat was closed.")
+        ch["state"] = "closed"
+
+
+def chat_add(ch, frm, by, text):
+    ch["n"] += 1
+    ch["msgs"].append({"n": ch["n"], "from": frm, "by": by, "text": text, "t": time.time()})
+    ch["msgs"] = ch["msgs"][-CHAT_MAX_MSGS:]
+    ch["updated"] = time.time()
+    if frm == "pc":
+        ch["unread"] += 1
+    chat_cv.notify_all()
+
+
+def chat_new(mac, c, opened_by):
+    ch = {"mac": mac, "session": c["session"], "host": c.get("hostname") or mac, "name": "", "where": "",
+          "state": "open", "opened_by": opened_by, "created": time.time(), "updated": time.time(),
+          "n": 0, "msgs": [], "unread": 0, "sends": []}
+    chats[mac] = ch
+    return ch
+
+
+def chat_brief(mac):
+    with lock:
+        ch = chats.get(mac)
+        c = clients.get(mac)
+        if not ch or not c or ch["session"] != c.get("session"):
+            return None
+        return {"last": ch["n"], "state": ch["state"]}
+
+
+def chat_public(ch, since=0):
+    return {k: ch[k] for k in ("mac", "host", "name", "where", "state", "opened_by", "created", "updated", "unread", "n")} | {
+        "msgs": [m for m in ch["msgs"] if m["n"] > since]}
+
+
+def chat_from_pc(b):
+    """A PC sends a message and/or waits for new ones. Returns (body, status)."""
+    mac = clean(b.get("id"), 17).lower()
+    sess = clean(b.get("session"), 32)
+    since = num(b.get("since"), 10 ** 9)
+    text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", "", str(b.get("send") or ""))[:1001].strip()
+    with lock:
+        c = clients.get(mac)
+        if not c or not sess or c.get("session") != sess:
+            return {"error": "Check in first"}, 409
+        ch = chats.get(mac)
+        if ch and ch["session"] != sess:
+            ch = None
+        if text:
+            if len(text) > 1000:
+                return {"error": "Keep messages under 1,000 characters"}, 400
+            now = time.time()
+            if ch is None or ch["state"] != "open":
+                ch = chat_new(mac, c, "pc")
+                new_chat = True
+            else:
+                new_chat = False
+            ch["sends"] = [t for t in ch["sends"] if now - t < 60]
+            if len(ch["sends"]) >= 30:
+                return {"error": "Too many messages. Wait a minute."}, 429
+            ch["sends"].append(now)
+            ch["name"] = clean(b.get("name"), 60) or ch["name"]
+            ch["where"] = clean(b.get("where"), 80) or ch["where"]
+            chat_add(ch, "pc", "", text)
+        else:
+            new_chat = False
+        if not text and b.get("wait") and ch:
+            deadline = time.time() + 25
+            while ch["n"] <= since and ch["state"] == "open" and time.time() < deadline and chats.get(mac) is ch:
+                chat_cv.wait(deadline - time.time())
+        out = chat_public(ch, since) if ch else {"state": "none", "msgs": [], "n": 0}
+        out.pop("unread", None)
+    if new_chat:
+        audit(f"the person at {c.get('hostname') or mac}", c.get("ip"), f"Started a chat with IT from {c.get('hostname') or mac}")
+    return out, 200
 
 
 # ---------------------------------------------------------------- remote assist
@@ -777,6 +948,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not mac:
                     return self.send_json({"error": "Too many check-ins"}, 429)
                 return self.send_json(client_payload(load_state(), mac))
+            if method == "POST" and path == "/api/client/chat":
+                return self.send_json(*chat_from_pc(self.body_json(limit=8192)))
             if method == "POST" and path == "/api/client/remote":
                 return self.send_json(*remote_report(self.body_json(limit=4096)))
             if method == "POST" and path == "/api/client/tunnel":
@@ -808,6 +981,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 fleet = client_list()
                 return self.send_json({**system_info(), "settings": s["settings"], "images": local_images(),
                                        "jobs": dict(jobs), "netboot": net,
+                                       "chats": {"open": sum(1 for ch in chats.values() if ch["state"] == "open"),
+                                                 "unread": sum(ch["unread"] for ch in chats.values())},
                                        "fleet": {"online": sum(c["online"] for c in fleet), "total": len(fleet),
                                                  "messages": len(active_messages(s)), "links": len(s.get("links", []))},
                                        "update": {"available": u["available"], "status": u["status"],
@@ -824,7 +999,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         gone = [k for k in [clean(b.get("id"), 17).lower()] if k in clients]
                     for k in gone:
                         del clients[k]
+                pcs_dirty.set()
                 return self.send_json({"ok": True, "removed": len(gone)})
+            if method == "POST" and path == "/api/clients/wake":
+                b = self.body_json()
+                now = time.time()
+                with lock:
+                    if b.get("offline"):
+                        macs = [k for k, c in clients.items() if now - c["last"] >= ONLINE_SECS]
+                    else:
+                        macs = [k for k in [clean(b.get("id"), 17).lower()] if k in clients]
+                    for k in macs:
+                        clients[k]["_woken"] = now
+                    names = [clients[k]["hostname"] or k for k in macs]
+                if not macs:
+                    return self.send_json({"error": "No offline PCs to wake" if b.get("offline") else "Unknown PC"}, 400)
+                wake(macs)
+                audit(user, ip, f"Sent Wake-on-LAN to {len(macs)} PC{'s' if len(macs) != 1 else ''}: {', '.join(names[:10])}"
+                                + (" …" if len(names) > 10 else ""))
+                return self.send_json({"ok": True, "woken": len(macs)})
             if method == "GET" and path == "/api/messages":
                 now = time.time()
                 with lock:
@@ -858,6 +1051,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     s["links"].remove(l)
                     save_state(s)
                 audit(user, ip, f"Removed link: {l['title']} ({l['url']})")
+                return self.send_json({"ok": True})
+            if method == "GET" and path == "/api/chats":
+                now = time.time()
+                with lock:
+                    out = [{**{k: ch[k] for k in ("mac", "host", "name", "where", "state", "updated", "unread", "opened_by")},
+                            "last": (ch["msgs"][-1]["text"][:90] if ch["msgs"] else ""),
+                            "online": now - clients.get(ch["mac"], {}).get("last", 0) < ONLINE_SECS}
+                           for ch in chats.values()]
+                out.sort(key=lambda x: (x["state"] != "open", -x["updated"]))
+                return self.send_json({"chats": out, "unread": sum(x["unread"] for x in out)})
+            m = re.fullmatch(r"/api/chats/((?:[0-9a-f]{2}:){5}[0-9a-f]{2})(/read|/close)?", path)
+            if m:
+                mac, act = m.group(1), m.group(2)
+                if method == "GET":
+                    since = num(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("since", ["0"])[0], 10 ** 9)
+                    with lock:
+                        ch = chats.get(mac)
+                        return self.send_json(chat_public(ch, since) if ch else {"error": "No chat"}, 200 if ch else 404)
+                b = self.body_json()
+                with lock:
+                    ch, c = chats.get(mac), clients.get(mac)
+                    if act == "/read":
+                        if ch:
+                            ch["unread"] = 0
+                        return self.send_json({"ok": True})
+                    if act == "/close":
+                        if not ch or ch["state"] != "open":
+                            return self.send_json({"error": "That chat isn't open"}, 409)
+                        chat_add(ch, "system", user, f"{user} ended the chat.")
+                        ch["state"] = "closed"
+                        host = ch["host"]
+                    else:
+                        text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", "", str(b.get("text") or "")).strip()
+                        if not text or len(text) > 1000:
+                            return self.send_json({"error": "Write a message of up to 1,000 characters"}, 400)
+                        started = False
+                        if not ch or ch["state"] != "open" or (c and ch["session"] != c.get("session")):
+                            if not c or time.time() - c["last"] >= ONLINE_SECS or not c.get("session"):
+                                return self.send_json({"error": "That PC isn't online"}, 409)
+                            if "chat" not in c.get("features", []):
+                                return self.send_json({"error": "That PC's Slate can't chat (it needs Slate v0.7.0 or newer)"}, 409)
+                            ch = chat_new(mac, c, "it")
+                            started = True
+                        chat_add(ch, "it", user, text)
+                        ch["unread"] = 0
+                        host = ch["host"]
+                if act == "/close":
+                    audit(user, ip, f"Ended the chat with {host}")
+                elif started:
+                    audit(user, ip, f"Started a chat with {host}")
                 return self.send_json({"ok": True})
             if method == "POST" and path == "/api/remote":
                 b = self.body_json()
@@ -910,10 +1153,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         n["iface"] = b["iface"]
                     if "timeout" in b:
                         n["timeout"] = max(0, min(60, int(b["timeout"])))
+                    if "default" in b:
+                        if b["default"] not in ("slate", "local"):
+                            return self.send_json({"error": "Unknown choice"}, 400)
+                        n["default"] = b["default"]
                     save_state(s)
                 r = refresh_netboot()
                 audit(user, ip, f"Network boot {'on' if n['enabled'] else 'off'}"
-                      f" (interface {n.get('iface') or 'automatic'}, menu {n['timeout']} s)")
+                      f" (interface {n.get('iface') or 'automatic'}, menu {n['timeout']} s, "
+                      f"{'starts the PC' + chr(39) + 's own system' if n.get('default') == 'local' else 'starts Slate'})")
                 return self.send_json({"ok": True, **(r or {})})
             if method == "GET" and path == "/api/releases":
                 try:
@@ -1260,6 +1508,8 @@ def main():
     ensure_cert()
     first_run()
     global nb
+    load_pcs()
+    threading.Thread(target=pcs_saver, daemon=True).start()
     nb = Netboot(BOOT, BOOT_HTTP_PORT, audit)
     nb.api_port, nb.pin = PORT, cert_pin()
     refresh_netboot()
