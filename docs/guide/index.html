@@ -71,6 +71,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px}
   <a class="l o" href="#build">Build</a>
   <a class="l o" href="#boot">Boot</a>
   <a class="l o" href="#test">Test</a>
+  <a class="l o" href="#server">Server</a>
   <a class="l" href="https://github.com/Guinnessstache/slate">GitHub</a>
 </div></nav>
 
@@ -81,6 +82,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px}
     <a href="#download"><b>Use the ready-made ISO</b><span>Download, check it, write a USB stick. No building.</span><small>~15 min</small></a>
     <a href="#build"><b>Build the ISO on Windows</b><span>One PowerShell script does the whole build through WSL.</span><small>~20–45 min first time</small></a>
     <a href="#app"><b>Run the desktop in a window</b><span>No USB stick. Good for trying the interface or changing it.</span><small>~5 min</small></a>
+    <a href="#server"><b>Boot PCs over the network</b><span>Set up Slate Server on a spare PC; PCs boot Slate with no USB stick.</span><small>~30 min</small></a>
     <a href="../demo/"><b>Click around the online demo</b><span>Runs in your browser right now. Web pages are simulated.</span><small>0 min</small></a>
   </div>
   <div class="note"><b>You'll need:</b> a 64-bit PC to boot (4 GB RAM recommended), and a USB stick of 4 GB or more that you don't mind erasing. A USB 3 stick boots noticeably faster.</div>
@@ -241,6 +243,40 @@ npm start          <span class="c"># a window; use  npm run kiosk  for full scre
       <p><b>Shut down</b> in this mode only shows the "powered off" screen. Press any key to "boot" again, or <kbd>Q</kbd> to quit.</p></li>
   </ol>
   <p><b>"running scripts is disabled on this system"</b> when you run <code>npm</code>: run <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code>, answer <code>Y</code>, and try again.</p>
+</div></section>
+
+<section id="server"><div class="wrap">
+  <h2>Path 4: boot PCs over the network with Slate Server</h2>
+  <p>Slate Server runs on a spare PC (or a VM with a bridged network adapter) on the same network as the PCs. PCs then boot Slate from it with no USB stick, and you manage them from a web page.</p>
+  <div class="note"><b>You'll need:</b> a spare 64-bit PC with 2 GB RAM and a 20 GB disk you don't mind erasing, wired to the network with internet access while it installs; a USB stick for the installer; and PCs with 4 GB RAM or more, on the same network segment, with a cable (Wi-Fi can't network-boot).</div>
+  <ol class="steps">
+    <li><b>Download the server installer</b>
+      <p>On the <a href="https://github.com/Guinnessstache/slate/releases">Releases page</a>, open the newest <b>Slate Server</b> release (its tag starts with <code>server-v</code>) and download <code>slate-server.iso</code> and <code>SHA256SUMS</code> into <b>Downloads</b>. Then check it:</p>
+      <div class="cb"><span class="lang">PowerShell</span><pre>cd $HOME\Downloads
+$expected = ((Get-Content .\SHA256SUMS) -match 'slate-server\.iso').Split(' ')[0]
+$actual   = (Get-FileHash .\slate-server.iso -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { 'OK: the ISO matches the published checksum' } else { 'MISMATCH: download it again' }</pre></div></li>
+    <li><b>Write it with Rufus in DD Image mode</b>
+      <p>As above, but when Rufus asks how to write the image, choose <b>Write in DD Image mode</b>. If Rufus shows an error, unplug the stick, plug it back in, reselect the ISO and try again.</p></li>
+    <li><b>Install it on the spare PC</b>
+      <p>Boot the spare PC from the stick and press <kbd>Enter</kbd> on <b>Install Slate Server</b>. If it has more than one disk, pick one. It asks <b>once</b> before erasing: check the disk name and answer <b>Yes</b>. About 10–15 minutes later it restarts into Slate Server. Remove the stick.</p></li>
+    <li><b>Sign in to the dashboard</b>
+      <p>The server's screen shows its web address (like <code>https://192.168.1.65/</code>) and a one-time password. On any PC, open that address, click past the certificate warning (the server made its own certificate), and sign in as <b>admin</b> with that password. You'll choose your own right away.</p>
+      <p>The same one-time password also works on the server's own screen and over SSH as <b>slateadmin</b>. That's a separate account: changing one password doesn't change the other.</p>
+      <p>Give the server a <b>DHCP reservation</b> in your router or DHCP server, so its address never changes.</p></li>
+    <li><b>Get a Slate image</b>
+      <p>On <b>Images</b>, click <b>Download</b> on the newest release. The server checks its SHA-256 before keeping it. Then click <b>Make default</b>; the server takes a minute to prepare it for network boot.</p></li>
+    <li><b>Turn on network boot</b>
+      <p>On <b>Network boot</b>, choose <b>On</b>, pick the network port on the PCs' network, and click <b>Save</b>. The status turns green. Your existing DHCP server keeps handing out addresses; Slate Server only answers PCs that ask to network-boot.</p></li>
+    <li><b>Let the PC network-boot</b>
+      <p>In the PC's firmware settings (<kbd>Del</kbd> or <kbd>F2</kbd> at power-on), turn on network boot. Many gaming and desktop boards hide it: on <b>MSI</b> boards search for <b>Network Stack</b> (Settings → Advanced → Integrated Peripherals), set it to <b>Enabled</b>, then set <b>IPv4 PXE Support</b> to <b>Enabled</b>. Other names you may see: <i>PXE OpROM</i>, <i>LAN Option ROM</i>, <i>Network Stack Driver Support</i>. Secure Boot can stay on. Save and exit.</p></li>
+    <li><b>Boot it</b>
+      <p>Open the boot menu (see the <a href="#boot">table above</a>) and pick the network entry, usually <b>UEFI: PXE IPv4</b> with the network card's name. You'll see <i>Start PXE over IPv4</i>, then a short <b>Slate</b> menu, then the desktop. The PC loads all of Slate into memory first (about 1.2 GB), so the first minute depends on your network.</p></li>
+    <li><b>Manage the PCs</b>
+      <p><b>PCs</b> lists every Slate PC that booted from the server. <b>View</b> or <b>Control</b> opens its screen in the dashboard: choose <b>Ask the person first</b> (they click Allow) or <b>Connect now</b> for a PC nobody is using. <b>Messages</b> sends a notice, pop-up or urgent banner to every screen, and adds links to every Start menu under <b>From IT</b>. <b>Settings</b> updates the server itself when a new version is out.</p></li>
+  </ol>
+  <p><b>The PC goes straight to Windows:</b> network boot isn't really on yet. Check the firmware's <b>Network Stack</b> / <b>PXE</b> setting and turn off <b>Fast Boot</b>, then use the one-time boot menu instead of the boot order. The <b>Boot service log</b> at the bottom of the server's Network boot page shows <code>PXEClient</code> lines when a PC actually asks to boot; if there are none, the PC never asked.</p>
+  <p><b>"Too many failed sign-ins":</b> five wrong passwords lock that address out for five minutes. Remember that <b>admin</b> (web) and <b>slateadmin</b> (console and SSH) have separate passwords. If you're stuck, on the server run <code>sudo systemctl restart slate-server</code> to clear the lock.</p>
 </div></section>
 
 <section id="trouble"><div class="wrap">

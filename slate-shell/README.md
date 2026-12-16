@@ -101,14 +101,17 @@ Files, the power key over the browser (desktop comes forward with the erase warn
 download and the browser window), End session (no browser processes, profile and downloads gone),
 and recovery after killing the shell.
 
-## Tested on real hardware (v0.4)
+## Tested on real hardware
 
-Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth.
+Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth (v0.4). Copy to and from a USB
+drive with safe eject. Network boot from Slate Server on an MSI MPG B650I EDGE WIFI PC with Secure Boot
+on, and remote desktop from Slate Server (v0.6).
 
 ## Not yet tested
 
 - Microsoft sign-in and screen sharing in Chromium.
 - Idle time under labwc: if the OS reports 0, idle wipe fails safe and never wipes.
 - Printing on real network and USB printers, and from Chromium's Print dialog.
-- Copy to USB on real drives, especially NTFS and drives formatted ext4 (Slate can't write to those
-  unless they're writable by everyone).
+- Copy to USB on NTFS drives and drives formatted ext4 (Slate can't write to those unless they're
+  writable by everyone).
+- Broadcast messages and incident links from Slate Server on a real PC.

@@ -290,7 +290,10 @@ in Chromium:
   the PC's report with a wrong token, a second session for the same PC, a PC that's offline, a PC
   whose Slate can't share its screen, and `..` in `/novnc/` paths.
 
-Not tested yet: real PCs and a real network, and how it feels over Wi-Fi.
+On real hardware: remote desktop with the MSI MPG B650I EDGE WIFI PC network-booted from the server
+on a home network (Slate v0.6.0, server 0.5.0).
+
+Not tested yet: many PCs at once, and how it feels over a slow or busy network.
 
 ## Tested (step 3)
 
