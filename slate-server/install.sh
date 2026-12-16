@@ -36,6 +36,9 @@ id slate-server >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /
 install -d -o slate-server -g slate-server -m 700 "$DATA"
 # Boot files are public by nature (PCs fetch them without signing in), so this folder is readable
 install -d -o slate-server -g slate-server -m 755 "$BOOT"
+# Until the server writes real settings, the boot service starts with this "off" file (rather than
+# failing to start because the file isn't there yet)
+[ -f "$BOOT/dnsmasq.conf" ] || { printf '# Network boot is off.\nport=0\n' > "$BOOT/dnsmasq.conf"; chown slate-server:slate-server "$BOOT/dnsmasq.conf"; }
 usermod -aG systemd-journal slate-server
 # The dashboard asks for updates by writing a file here; slate-server-update.service (root) does them
 install -d -o slate-server -g slate-server -m 700 "$DATA/update"

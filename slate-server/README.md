@@ -240,5 +240,7 @@ With the real `install.sh` at the real paths and a stand-in GitHub, clicked thro
 The test environment has no systemd, so `systemctl` and the `.path` trigger were stood in for by small
 scripts; on a real server systemd does those parts.
 
-Not tested yet on network boot: **Secure Boot on** (the test used Ubuntu's signed loaders, which don't trust Debian's
-kernel; the real server installs Debian's own), and real PCs and switches.
+On real hardware: an MSI MPG B650I EDGE WIFI PC (Ryzen 5 7600X) with **Secure Boot on** (Standard
+mode) booted Slate v0.4.0 from the server through Debian's signed shim and GRUB, on a home network with
+the router handing out addresses. On MSI boards, turn on **Network Stack** and **IPv4 PXE Support**
+first (search for "Network Stack" in the BIOS), then pick **UEFI: PXE IPv4** from the F11 boot menu.
