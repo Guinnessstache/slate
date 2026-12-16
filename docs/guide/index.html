@@ -248,7 +248,7 @@ npm start          <span class="c"># a window; use  npm run kiosk  for full scre
 <section id="server"><div class="wrap">
   <h2>Path 4: boot PCs over the network with Slate Server</h2>
   <p>Slate Server runs on a spare PC (or a VM with a bridged network adapter) on the same network as the PCs. PCs then boot Slate from it with no USB stick, and you manage them from a web page.</p>
-  <div class="note"><b>You'll need:</b> a spare 64-bit PC with 2 GB RAM and a 20 GB disk you don't mind erasing, wired to the network with internet access while it installs; a USB stick for the installer; and PCs with 4 GB RAM or more, on the same network segment, with a cable (Wi-Fi can't network-boot).</div>
+  <div class="note"><b>You'll need:</b> a spare 64-bit PC with 2 GB RAM and a 20 GB disk you don't mind erasing, wired to the network with internet access while it installs; a USB stick for the installer; and PCs with 4 GB RAM or more, on the same network segment (or on another subnet with a DHCP relay pointing at the server; see the Network boot page), with a cable (Wi-Fi can't network-boot). The install also adds LibreOffice for signage slide decks, so allow a few extra minutes.</div>
   <ol class="steps">
     <li><b>Download the server installer</b>
       <p>On the <a href="https://github.com/Guinnessstache/slate/releases">Releases page</a>, open the newest <b>Slate Server</b> release (its tag starts with <code>server-v</code>) and download <code>slate-server.iso</code> and <code>SHA256SUMS</code> into <b>Downloads</b>. Then check it:</p>
