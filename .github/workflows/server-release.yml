@@ -1,0 +1,76 @@
+name: Slate Server release
+
+# Publishes a Slate Server release that running servers can update to from their dashboard.
+#   1. Bump VERSION in slate-server/app/server.py and add a "## 0.3.0" section to slate-server/CHANGELOG.md
+#   2. Push a tag like server-v0.3.0
+# The release gets:
+#   slate-server-0.3.0.tar.gz   what the dashboard's Update button installs
+#   slate-server.iso            the installer, for new servers
+#   SHA256SUMS                  checked by the server before it installs anything
+# Slate image releases (tags v*) are a separate workflow; this release is never marked "latest",
+# so it doesn't get in their way.
+on:
+  push:
+    tags: ['server-v*']
+
+permissions:
+  contents: write       # create the release
+  id-token: write       # sign the attestation
+  attestations: write   # store the attestation
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        id: meta
+        run: |
+          v="${GITHUB_REF_NAME#server-v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag must look like server-v1.2.3"; exit 1; }
+          code=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' slate-server/app/server.py)
+          [ "$code" = "$v" ] || { echo "Tag says $v but slate-server/app/server.py says VERSION = \"$code\""; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          awk -v h="## $v" '$0==h{on=1;next} /^## /{on=0} on' slate-server/CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "Add a '## $v' section to slate-server/CHANGELOG.md"; exit 1; }
+          cat notes.md
+
+      - name: Update package
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          mkdir -p dist
+          tar --exclude='__pycache__' --exclude='slate-server/bootloaders' --owner=0 --group=0 \
+              -czf "dist/slate-server-$v.tar.gz" slate-server
+
+      - name: Installer ISO (built in Debian 13, so it carries Debian's signed boot loaders)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie bash -c '
+            apt-get update -qq &&
+            apt-get install -y -qq --no-install-recommends xorriso wget openssl ca-certificates binutils >/dev/null &&
+            bash slate-server/iso/build-iso.sh /src/isoout'
+          cp isoout/slate-server.iso dist/
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Sign build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Slate Server ${{ steps.meta.outputs.version }}
+          body_path: notes.md
+          make_latest: false
+          files: dist/*
