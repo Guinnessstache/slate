@@ -9,12 +9,13 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--acc)}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--bg3);border-radius:9px;padding:8px 14px;font-weight:500}
 button:hover{border-color:#ffffff33}
 button.pri{background:var(--acc);border-color:transparent;color:#fff}
 button.danger{color:#ff9aa9}
 button:disabled{opacity:.5;cursor:default}
+textarea{background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:9px 12px;width:100%;resize:vertical;min-height:84px}
 input,select{background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:9px 12px;width:100%}
 input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 label{display:grid;gap:6px;font-weight:500}
@@ -65,6 +66,10 @@ td.act button{margin-left:6px;padding:6px 11px}
 .pill i{width:10px;height:10px;border-radius:50%;background:var(--mut)}
 .pill.on i{background:var(--ok);box-shadow:0 0 0 4px #22c55e22}.pill.wait i{background:var(--warn)}
 pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:340px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:10px 0 0}
+.lv{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px}
+.lv.info{background:#3b82f622;color:#93c5fd}.lv.warning{background:#eab30822;color:#facc15}.lv.urgent{background:#ef444426;color:#fca5a5}
+.msgtext{white-space:pre-wrap;margin:6px 0 4px}
+.on-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:8px}.on-dot.on{background:var(--ok)}
 .notes{margin:10px 0 0;padding:10px 14px;background:var(--bg3);border-radius:10px;font-size:14px}
 .notes ul{margin:4px 0;padding-left:20px}.notes p{margin:4px 0}
 .note{border-left:3px solid var(--acc);padding:8px 14px;background:var(--bg3);border-radius:0 8px 8px 0;margin:12px 0 0}
@@ -110,6 +115,8 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
       <button data-t="overview" class="on">Overview</button>
       <button data-t="images">Images</button>
       <button data-t="netboot">Network boot</button>
+      <button data-t="pcs">PCs</button>
+      <button data-t="messages">Messages</button>
       <button data-t="settings">Settings</button>
       <button data-t="activity">Activity</button>
     </nav>
@@ -120,6 +127,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
     <div class="card"><h2>This server</h2><div class="grid" id="oStats"></div></div>
     <div class="card"><h2>Boot image</h2><div id="oImage"></div></div>
     <div class="card"><h2>Network boot</h2><div id="oNet"></div></div>
+    <div class="card"><h2>Slate PCs</h2><div id="oFleet"></div></div>
     <div class="card"><h2>Slate Server software</h2><div id="oUpd"></div></div>
   </main>
 
@@ -148,6 +156,42 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
     <div class="card"><div class="row" style="align-items:center"><h2 style="margin:0">Boot service log</h2><button id="bLog">Show the latest</button></div>
       <p class="mut" style="margin:6px 0 0">What the boot service (dnsmasq) saw: which PCs asked to boot and which files they fetched. Useful when a PC doesn't boot.</p>
       <pre class="log" id="nLog" hidden></pre></div>
+  </main>
+
+  <main id="pPcs" hidden>
+    <div class="card">
+      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate PCs <span class="badge" id="fCount"></span></h2><button id="bForget">Remove offline PCs</button></div>
+      <p class="mut" style="margin:0 0 8px">PCs that booted Slate from this server check in every 15 seconds. A PC that misses three check-ins shows as offline. The list starts over when the server restarts.</p>
+      <div class="tbl"><table id="fList"></table></div>
+    </div>
+  </main>
+
+  <main id="pMessages" hidden>
+    <form class="card" id="fMsg"><h2>Send a message to every Slate PC</h2>
+      <label>Message<textarea name="text" maxlength="500" required placeholder="Example: The network will be down 2:00–2:30. Save your work in Google Drive."></textarea></label>
+      <div class="row" style="margin-top:10px">
+        <label>How it appears<select name="level">
+          <option value="info">Info: shown in the taskbar</option>
+          <option value="warning">Warning: pops up on screen</option>
+          <option value="urgent">Urgent: pops up and stays until it ends</option></select></label>
+        <label>Ends<select name="minutes">
+          <option value="15">After 15 minutes</option><option value="60" selected>After 1 hour</option>
+          <option value="240">After 4 hours</option><option value="1440">After 1 day</option>
+          <option value="0">When I end it</option></select></label>
+        <button class="pri">Send</button>
+      </div>
+      <p class="mut" style="margin:10px 0 0" id="mReach"></p>
+    </form>
+    <div class="card"><h2>Messages</h2><div id="mList"></div></div>
+    <div class="card"><h2>Incident links</h2>
+      <p class="mut" style="margin:0 0 8px">Links in every Slate PC's Start menu, under <b>From IT</b>: a status page, an incident form, the emergency plan. They open in the browser.</p>
+      <div class="tbl"><table id="lList"></table></div>
+      <form class="row" id="fLink" style="margin-top:10px">
+        <label>Name<input name="title" maxlength="60" required placeholder="Incident status page"></label>
+        <label style="flex:2">Address<input name="url" required placeholder="https://status.example.org"></label>
+        <button class="pri">Add link</button>
+      </form>
+    </div>
   </main>
 
   <main id="pImages" hidden>
@@ -242,8 +286,8 @@ $('#fPw').onsubmit=async e=>{e.preventDefault();const f=e.target;
 let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
-  for(const p of ['overview','images','netboot','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
-  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}refresh()};
+  for(const p of ['overview','images','netboot','pcs','messages','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();refresh()};
 
 /* ---- status ---- */
 let ST=null,remote=null,timer=null,UPDATING=false,PAGE_VER=null,UPD=null;
@@ -280,9 +324,62 @@ function draw(){
     <td class="act">${i.tag===s.settings.default_image?'':`<button data-def="${esc(i.tag)}">Make default</button><button class="danger" data-del="${esc(i.tag)}">Delete</button>`}</td></tr>`).join('')
     :'<tr><td class="mut">No images yet.</td></tr>';
   if(remote)drawRemote();
-  drawNet();drawUpdOverview();
+  drawNet();drawUpdOverview();drawFleetOverview();
+  if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs(true);
   if(tab==='settings'&&(UPDATING||UPD?.status?.state==='running'))loadUpdate();
 }
+
+/* ---- Slate PCs, messages, links ---- */
+const ago=t=>{const s=Math.max(0,Math.round(Date.now()/1000-t));return s<60?s+' s ago':s<3600?Math.floor(s/60)+' min ago':Math.floor(s/3600)+' h ago'};
+const dur=s=>s<3600?Math.round(s/60)+' min':s<86400?Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min':Math.floor(s/86400)+' d';
+const LVL={info:'Info',warning:'Warning',urgent:'Urgent'};
+function drawFleetOverview(){
+  const f=ST.fleet;if(!f)return;
+  $('#oFleet').innerHTML=`<span class="pill ${f.online?'on':''}"><i></i><span>${f.online} PC${f.online==1?'':'s'} running Slate right now${f.total>f.online?` <small class="mut">(${f.total-f.online} offline)</small>`:''}</span></span>`
+    +`<p class="mut" style="margin:8px 0 0">${f.messages?`${f.messages} message${f.messages==1?'':'s'} showing on them. `:''}${f.links} incident link${f.links==1?'':'s'} in their Start menu. <a href="#" id="goMsg">Messages</a></p>`;
+  $('#goMsg').onclick=e=>{e.preventDefault();$('#tabs [data-t=messages]').click()};
+}
+async function loadPcs(){
+  try{const r=await api('clients'),on=r.clients.filter(c=>c.online).length;
+    $('#fCount').textContent=`${on} online`;
+    $('#fList').innerHTML=r.clients.length?'<tr><th>PC</th><th>Address</th><th>MAC</th><th>Slate</th><th>Memory</th><th>Up for</th><th>Last check-in</th><th></th></tr>'+r.clients.map(c=>`<tr>
+      <td><span class="on-dot ${c.online?'on':''}" title="${c.online?'Online':'Offline'}"></span><b>${esc(c.hostname||'(no name)')}</b>${c.model?`<br><small class="mut" style="margin-left:17px">${esc(c.model)}</small>`:''}</td>
+      <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
+      <td>${c.ram_mb?(c.ram_mb/1024).toFixed(1)+' GB':'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
+      <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
+      <td class="act">${c.online?'':`<button data-forget="${esc(c.mac)}">Remove</button>`}</td></tr>`).join('')
+      :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
+  }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
+}
+$('#bForget').onclick=async()=>{try{const r=await api('clients/forget',{offline:true});toast(`Removed ${r.removed} offline PC${r.removed==1?'':'s'}`);loadPcs()}catch(e){toast(e.message)}};
+let MSGS=null;
+async function loadMsgs(quiet){
+  try{MSGS=await api('messages');drawMsgs(quiet)}catch(e){if(!quiet)$('#mList').innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+function drawMsgs(quiet){
+  const r=MSGS,now=Date.now()/1000;
+  $('#mReach').textContent=`${r.online} Slate PC${r.online==1?' is':'s are'} online now. ${r.online?'They get the message within 15 seconds; PCs that start later get it when they check in.':'PCs that start Slate later get it when they check in.'}`;
+  const act=r.messages.filter(m=>m.active),old=r.messages.filter(m=>!m.active).slice(0,10);
+  const row=m=>`<div class="job"><div class="top"><span><span class="lv ${m.level}">${LVL[m.level]}</span> <small class="mut">sent ${when(m.created)} by ${esc(m.by)}${m.active?(m.expires?` · ends in ${dur(m.expires-now)}`:' · until you end it'):m.ended?` · ended ${when(m.ended)}`:` · ended ${when(m.expires)}`}</small></span>${m.active?`<button class="danger" data-end="${esc(m.id)}">End now</button>`:''}</div><div class="msgtext">${esc(m.text)}</div><small class="mut">Seen on ${m.seen} PC${m.seen==1?'':'s'}</small></div>`;
+  $('#mList').innerHTML=(act.length?act.map(row).join(''):'<p class="mut" style="margin:0">No message is showing right now.</p>')
+    +(old.length?`<h3 style="margin:16px 0 4px;font-size:14px" class="mut">Earlier</h3>`+old.map(row).join(''):'');
+  if(!quiet||document.activeElement?.form!==$('#fLink'))
+  $('#lList').innerHTML=r.links.length?r.links.map(l=>`<tr><td><b>${esc(l.title)}</b><br><small class="mut">${esc(l.url)}</small></td><td><small class="mut">added ${when(l.created)} by ${esc(l.by)}</small></td><td class="act"><button class="danger" data-unlink="${esc(l.id)}">Remove</button></td></tr>`).join('')
+    :'<tr><td class="mut">No links yet.</td></tr>';
+}
+$('#fMsg').onsubmit=async e=>{e.preventDefault();const f=e.target,lv=f.level.value;
+  if(lv!=='info'&&!confirm(`Send this ${LVL[lv].toLowerCase()} message? It pops up on every Slate PC${lv==='urgent'?' and stays until it ends':''}.`))return;
+  try{await api('messages',{text:f.text.value,level:lv,minutes:+f.minutes.value});f.text.value='';toast('Message sent');loadMsgs()}catch(err){toast(err.message)}};
+$('#fLink').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{await api('links',{title:f.title.value,url:f.url.value.trim()});f.reset();toast('Link added. Slate PCs show it within 15 seconds.');loadMsgs()}catch(err){toast(err.message)}};
+document.addEventListener('click',async e=>{
+  const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];let v;
+  try{
+    if((v=g('end'))){if(!confirm('End this message on every Slate PC?'))return;await api('messages/end',{id:v});toast('Message ended');loadMsgs()}
+    else if((v=g('unlink'))){await api('links/remove',{id:v});toast('Link removed');loadMsgs()}
+    else if((v=g('forget'))){await api('clients/forget',{id:v});loadPcs()}
+  }catch(err){toast(err.message)}
+});
 
 /* ---- updates to Slate Server itself ---- */
 function notesHtml(t){

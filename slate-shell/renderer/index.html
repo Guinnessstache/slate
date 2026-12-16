@@ -75,12 +75,21 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #clock b{font-weight:500;font-size:13.5px}#clock small{font-size:11.5px;color:#a8a9ad}
 #pwr{color:#ff8a8a!important}
 #tray .age{color:#ffb020;font-size:12.5px;font-weight:600}
+#msgT{font-size:12.5px;font-weight:600;color:#93c5fd}#msgT.warning{color:#facc15}#msgT.urgent{color:#fff;background:#dc2626!important;animation:mpulse 1.6s ease-in-out infinite}
+@keyframes mpulse{50%{background:#991b1b}}
+#bcast{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:4500;width:min(720px,calc(100vw - 24px));display:grid;gap:8px;pointer-events:none}
+#bcast div{pointer-events:auto;display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:12px;background:#dc2626;color:#fff;box-shadow:0 12px 30px #0008;font-size:15px;white-space:pre-wrap}
+#bcast svg{flex:none;margin-top:1px}
+.bm{padding:12px 14px;border-radius:10px;background:var(--fld);margin:8px 0;white-space:pre-wrap}
+.bm.warning{background:color-mix(in srgb,#eab308 18%,transparent)}.bm.urgent{background:color-mix(in srgb,#dc2626 22%,transparent)}
+.bm small{display:block;margin-top:6px;opacity:.7;white-space:normal}
 @media(max-width:620px){#tray .ram,#clock small,.tk .tt{display:none}}
 </style>
 <div id="bar">
   <button id="startBtn" aria-label="Start menu" aria-expanded="false"></button>
   <div id="tasks"></div>
   <div id="tray">
+    <button id="msgT" aria-label="Messages from IT" hidden></button>
     <button id="ageT" class="age" hidden></button>
     <button id="usbT" aria-label="USB drive" hidden></button>
     <button id="ramT" class="ram" aria-label="Memory in use"></button>
@@ -104,6 +113,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .mf .sd{background:#e11d48;border-color:transparent;color:#fff}
 </style>
 <div id="menu" hidden></div>
+<div id="bcast" role="alert" aria-live="assertive"></div>
 
 <style>
 #modal{position:fixed;inset:0;z-index:8000;background:#000a;display:grid;place-items:center;padding:16px}
@@ -284,6 +294,8 @@ const P={
  settings:'<path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
  system:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
  power:'<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+ msg:'<path d="M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+ link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
  wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8"/>',
  nowifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0" opacity=".35"/><path d="M3 3l18 18"/>',
  eth:'<rect x="3" y="8" width="18" height="11" rx="2"/><path d="M8 8V5h8v3M8 13v2M12 13v2M16 13v2"/>',
@@ -405,7 +417,40 @@ const BT={st:null,busy:''};
 const btReal=()=>NATIVE&&BT.st&&BT.st.available;
 async function refreshBt(){if(!NATIVE)return;BT.st=await window.slate.bt.state();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='bt')w.redraw()}
 let tt;
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.toggle('inbar',browserOnTop());t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3400)}
+function toast(m,ms=3400){const t=$('#toast');t.textContent=m;t.classList.toggle('inbar',browserOnTop());t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,ms)}
+/* Slate Server (PCs that network-booted): broadcast messages and incident links */
+const FL={st:null};
+const flMsgs=()=>FL.st?.messages||[],flLinks=()=>FL.st?.links||[];
+const LVL={info:'Info',warning:'Warning',urgent:'Urgent'};
+function processFleet(){
+ if(!S)return;
+ const msgs=flMsgs(),top=msgs.some(m=>m.level==='urgent')?'urgent':msgs.some(m=>m.level==='warning')?'warning':'info';
+ const t=$('#msgT');t.hidden=!msgs.length;t.className=msgs.length?top:'';
+ t.innerHTML=`${ic('msg',16)}<span>${msgs.length}</span>`;t.title=msgs.length?`${msgs.length} message${msgs.length==1?'':'s'} from IT`:'';
+ const urg=msgs.filter(m=>m.level==='urgent');
+ $('#bcast').innerHTML=urg.map(m=>`<div>${ic('msg',18)}<span>${esc(m.text)}</span></div>`).join('');
+ S.shown??=new Set();
+ const fresh=msgs.filter(m=>!S.shown.has(m.id));
+ for(const m of fresh){S.shown.add(m.id);window.slate.fleet.seen(m.id)}
+ const loud=fresh.filter(m=>m.level!=='info');
+ if(loud.length&&!S.busy)showMessages();
+ else for(const m of fresh)toast(`Message from IT: ${m.text}`,12000);
+ // Links are news only once this session has heard from the server: the first answer is the baseline
+ if(FL.st?.connected){
+  const before=S.linkIds?new Set(S.linkIds):null;
+  if(before)for(const l of flLinks())if(!before.has(l.id))toast(`IT added "${l.title}" to the Start menu`,6000);
+  S.linkIds=flLinks().map(l=>l.id);
+ }
+ renderMenu();
+}
+function showMessages(){
+ const msgs=flMsgs();
+ if(!msgs.length){toast('No messages from IT right now');return}
+ const order={urgent:0,warning:1,info:2};
+ ask({title:msgs.length==1?'Message from IT':`${msgs.length} messages from IT`,
+  body:[...msgs].sort((a,b)=>order[a.level]-order[b.level]||b.created-a.created).map(m=>`<div class="bm ${m.level}">${esc(m.text)}<small>${LVL[m.level]} · sent ${new Date(m.created*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small></div>`).join(''),
+  btns:[{t:'OK'}]});
+}
 
 /* ---------- apps ---------- */
 const APPS={
@@ -672,7 +717,7 @@ function mkSettings(c,w,tab){
    <div class="seg">${IDLE.map(([s,l])=>`<button data-i="${s}" class="${S.idle===s?'on':''}">${l}</button>`).join('')}</div>
    <h3>config.json on the USB stick</h3><p class="mut">Edit this file on any PC to set the defaults for every boot.</p><pre class="cfg">${esc(JSON.stringify(CONFIG,null,2))}</pre><button data-cp>Copy</button>
    <h3>End now</h3><div class="row"><button data-p="end" class="danger">End session and erase</button></div>`,
-  about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
+  about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Slate Server</dt><dd>${FL.st?.enabled?`${esc(FL.st.server)}, ${FL.st.connected?'connected':'not reachable right now'}`:'None (this PC didn\'t start from a Slate Server)'}</dd><dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
  if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();
  const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();if(w.tab==='print')refreshPrint()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['print','Printers'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
@@ -794,6 +839,7 @@ function renderMenu(){
  const sites=CONFIG.pinned.map(u=>siteFor(u)).filter(Boolean);
  $('#menu').innerHTML=`<form id="mq"><input aria-label="Search the web or open a site" placeholder="Search the web or type a site" autocomplete="off"></form>
  <h4>Apps</h4><div class="mg">${Object.entries(APPS).map(([k,a])=>`<button data-app="${k}"><span class="fav" style="background:${a.c}">${ic(k,20)}</span>${a.t}</button>`).join('')}</div>
+ ${flLinks().length?`<h4>From IT</h4><div class="mg">${flLinks().map(l=>`<button data-u="${esc(l.url)}" title="${esc(l.url)}"><span class="fav" style="background:#dc2626">${ic('link',20)}</span>${esc(l.title)}</button>`).join('')}</div>`:''}
  <h4>Web apps</h4><div class="mg">${sites.map(s=>`<button data-u="${esc(s.u)}"><span class="fav" style="background:${s.c}">${s.n[0]}</span>${s.n}</button>`).join('')}</div>
  <div class="mf"><button data-p="end">End session</button><button data-p="restart">Restart</button><button data-p="shutdown" class="sd">Shut down</button></div>`;
 }
@@ -884,7 +930,7 @@ async function boot(){
  await sleep(260);o.hidden=true;o.className='';start();
  toast('Welcome to Slate. Everything you do here is erased when the session ends.');
 }
-function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet();checkImageAge();refreshAudio()}
+function start(){fresh();applyTheme();renderIcons();renderMenu();renderTasks();updateTray();tick();refreshNet();checkImageAge();refreshAudio();if(FL.st)processFleet()}
 
 /* ---------- events ---------- */
 $('#startBtn').innerHTML=`${LOGO(22)}<span>Slate</span>`;
@@ -906,6 +952,7 @@ $('#ramT').onclick=()=>openApp('system');
 $('#wifiT').onclick=()=>openApp('settings','net');
 $('#usbT').onclick=()=>openApp('files','USB');
 $('#ageT').onclick=()=>openApp('settings','about');
+$('#msgT').onclick=()=>showMessages();
 $('#volT').onclick=async()=>{const p=$('#volPop');if(!p.hidden){p.hidden=true;return}raise();await refreshAudio();drawVolPop();p.hidden=false};
 document.addEventListener('pointerdown',e=>{const p=$('#volPop');if(!p.hidden&&!e.target.closest('#volPop,#volT'))p.hidden=true});
 $('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
@@ -928,6 +975,7 @@ if(NATIVE){
  sl.onDownloads(list=>{if(S)syncDownloads(list)});
  sl.onToast(m=>{if(S)toast(m)});
  sl.onUsb(onUsbState);sl.usb.state().then(onUsbState);
+ sl.onFleet(st=>{FL.st=st;processFleet()});sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
  sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
  sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});

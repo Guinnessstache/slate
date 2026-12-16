@@ -1,4 +1,4 @@
-# Slate shell (v0.4)
+# Slate shell (v0.5)
 
 The Slate desktop: wallpaper, taskbar, start menu and Slate's own apps (Files, Text Editor,
 Calculator, Settings, System), written as one HTML page in `renderer/index.html` and run by Electron.
@@ -64,6 +64,15 @@ booted from is skipped, and a udev rule hides the PC's internal disks from udisk
 first USB drive's top-level files and free space. Copy to USB checks free space, never overwrites
 (it adds " (2)"), and runs `sync` afterwards. Copy to Downloads brings a file from the stick into RAM.
 Eject syncs, unmounts and powers the drive off, and it isn't remounted until it's unplugged.
+
+**Slate Server.** On a PC that network-booted from Slate Server, the kernel command line has
+`slate.server=https://<server>` and `slate.pin=<SHA-256 of its certificate>`. The main process then
+checks in every 15 seconds (MAC address, name, model, Slate version, memory, uptime), connecting with
+TLS and sending nothing unless the certificate matches the pin. The answer carries the server's
+broadcast messages and incident links: Info messages show as a notice and a taskbar button, Warning
+and Urgent ones bring Slate to the front in a dialog, Urgent ones also stay as a red banner. Links
+appear in the Start menu under From IT. Without both arguments (a USB boot), nothing is sent.
+For testing, `SLATE_CMDLINE` stands in for `/proc/cmdline`.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
 

@@ -639,6 +639,114 @@ ipcMain.handle('metrics', () => {
   return { total, used, tabs, shell, other: Math.max(0, used - tabs - shell), tabCount: windows };
 });
 
+// ---------- Slate Server: check in, get broadcast messages and incident links ----------
+// A PC that network-booted from Slate Server gets slate.server=https://<ip> and slate.pin=<SHA-256 of
+// the server's certificate> on its kernel command line. The shell checks in every 15 s and trusts
+// the connection only if the server shows exactly that certificate, so nobody else on the network
+// can push messages or links. PCs started from USB have neither and don't check in.
+const tls = require('tls');
+const http = require('http');
+function fleetServer() {
+  let cl = process.env.SLATE_CMDLINE || '';
+  if (!cl) { try { cl = fs.readFileSync('/proc/cmdline', 'utf8'); } catch (_) {} }
+  const arg = (k) => (cl.match(new RegExp(`(?:^|\\s)${k.replace('.', '\\.')}=(\\S+)`)) || [])[1];
+  const pin = (arg('slate.pin') || '').toLowerCase();
+  let u;
+  try { u = new URL(arg('slate.server') || ''); } catch (_) { return null; }
+  if (u.protocol !== 'https:' || !/^[0-9a-f]{64}$/.test(pin)) return null;
+  return { url: u.origin, host: u.hostname, port: +u.port || 443, pin };
+}
+const FLEET = { srv: fleetServer(), connected: false, fails: 0, messages: [], links: [], seen: new Set(), skew: 0, error: null };
+
+// POST JSON over TLS, but only after checking the certificate against the pin
+function pinnedPost(srv, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const sock = tls.connect({ host: srv.host, port: srv.port, rejectUnauthorized: false });
+    const fail = (e) => { clearTimeout(timer); sock.destroy(); reject(e); };
+    const timer = setTimeout(() => fail(new Error('timed out')), 10000);
+    sock.once('error', fail);
+    sock.once('secureConnect', () => {
+      const fp = String(sock.getPeerCertificate().fingerprint256 || '').replace(/:/g, '').toLowerCase();
+      if (fp !== srv.pin) return fail(new Error("the server's certificate doesn't match the one it was booted with"));
+      const req = http.request({
+        createConnection: () => sock, method: 'POST', path: urlPath,
+        headers: { Host: srv.host, 'Content-Type': 'application/json', 'Content-Length': data.length, 'X-Slate': '1', Connection: 'close' },
+      }, (res) => {
+        const chunks = []; let n = 0;
+        res.on('data', (c) => { n += c.length; if (n > 262144) fail(new Error('reply too large')); else chunks.push(c); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          if (res.statusCode !== 200) return reject(new Error(`server answered ${res.statusCode}`));
+          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (e) { reject(e); }
+        });
+        res.on('error', fail);
+      });
+      req.on('error', fail);
+      req.end(data);
+    });
+  });
+}
+
+const ip4 = (a) => a.split('.').reduce((n, x) => n * 256 + (+x), 0);
+function fleetNic(serverHost) {
+  // the network port on the same network as the server (its MAC is this PC's ID)
+  const all = Object.entries(os.networkInterfaces()).flatMap(([name, list]) => (list || [])
+    .filter((x) => x.family === 'IPv4' && !x.internal && x.mac && x.mac !== '00:00:00:00:00:00').map((x) => ({ name, ...x })));
+  const sv = /^\d+\.\d+\.\d+\.\d+$/.test(serverHost) ? ip4(serverHost) : null;
+  return all.find((x) => sv != null && (ip4(x.address) & ip4(x.netmask)) >>> 0 === (sv & ip4(x.netmask)) >>> 0) || all[0] || null;
+}
+const readSys = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch (_) { return ''; } };
+const MODEL = [readSys('/sys/class/dmi/id/sys_vendor'), readSys('/sys/class/dmi/id/product_name')]
+  .filter((x) => x && !/to be filled|default string|system product name/i.test(x)).join(' ').slice(0, 80);
+
+function fleetState() {
+  const now = Date.now() / 1000 + FLEET.skew;                    // server time
+  return { enabled: !!FLEET.srv, server: FLEET.srv && FLEET.srv.url, connected: FLEET.connected, error: FLEET.error,
+    messages: FLEET.messages.filter((m) => !m.expires || m.expires > now), links: FLEET.links };
+}
+function cleanFleet(r) {
+  const str = (v, n) => String(v == null ? '' : v).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').slice(0, n);
+  const messages = (Array.isArray(r.messages) ? r.messages : []).slice(0, 20)
+    .filter((m) => /^[0-9a-f]{1,16}$/.test(m.id) && ['info', 'warning', 'urgent'].includes(m.level))
+    .map((m) => ({ id: m.id, level: m.level, text: str(m.text, 600), created: +m.created || 0, expires: +m.expires || null }));
+  const links = (Array.isArray(r.links) ? r.links : []).slice(0, 12)
+    .filter((l) => /^[0-9a-f]{1,16}$/.test(l.id) && webUrl(l.url))
+    .map((l) => ({ id: l.id, title: str(l.title, 60), url: str(l.url, 500) }));
+  return { messages, links };
+}
+let fleetLast = '';
+async function checkIn() {
+  let wait = 15;
+  const nic = fleetNic(FLEET.srv.host);
+  if (nic) {
+    const mac = nic.mac.toLowerCase(), host = os.hostname();
+    try {
+      const r = await pinnedPost(FLEET.srv, '/api/client/checkin', {
+        id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
+        image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
+        uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
+      });
+      Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
+      if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;
+      const ids = new Set(FLEET.messages.map((m) => m.id));
+      for (const id of FLEET.seen) if (!ids.has(id)) FLEET.seen.delete(id);
+      wait = Math.max(5, Math.min(300, +r.interval || 15));
+    } catch (e) {
+      // keep showing what we had: if the server is down, its messages still matter
+      FLEET.fails += 1; FLEET.error = String(e.message || e);
+      if (FLEET.fails >= 3) FLEET.connected = false;
+    }
+  }
+  const st = JSON.stringify(fleetState());
+  if (st !== fleetLast) { fleetLast = st; send('fleet', fleetState()); }
+  setTimeout(checkIn, wait * 1000);
+}
+ipcMain.handle('fleet:state', (e) => (fromShell(e) ? fleetState() : null));
+ipcMain.on('fleet:seen', (e, id) => {
+  if (fromShell(e) && FLEET.messages.some((m) => m.id === id)) FLEET.seen.add(String(id));
+});
+
 // If the shell crashed and slate-shell-loop restarted it, the old session's browser and files
 // are still around. They belong to nobody now: close them and erase them (image only).
 function sweepOldSessions() {
@@ -657,7 +765,10 @@ function sweepOldSessions() {
   }
 }
 
-app.whenReady().then(() => { sweepOldSessions(); createWindow(); startToplevels(); startControl(); });
+app.whenReady().then(() => {
+  sweepOldSessions(); createWindow(); startToplevels(); startControl();
+  if (FLEET.srv) setTimeout(checkIn, 3000);
+});
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { try { tl?.kill(); } catch (_) {} });
 app.on('quit', () => {

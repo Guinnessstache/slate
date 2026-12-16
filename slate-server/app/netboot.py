@@ -33,6 +33,8 @@ class Netboot:
     def __init__(self, boot_dir, http_port=80, audit=None):
         self.boot = Path(boot_dir)
         self.http_port = http_port
+        self.api_port = 443       # the HTTPS port Slate PCs check in on (slate.server=)
+        self.pin = None           # SHA-256 of the server's certificate (slate.pin=), so PCs only trust this server
         self.audit = audit or (lambda *a: None)
         self.lock = threading.RLock()
         self.prep = {}            # tag -> {"state", "error"} while extracting boot files
@@ -147,7 +149,7 @@ class Netboot:
             args = json.loads((self.image_dir(default_tag) / "boot.json").read_text())["args"]
             base = f"/images/{default_tag}"
             # fetch= makes live-boot download the system image into RAM over HTTP
-            kargs = f"{args} fetch=http://{ip}{':' + str(self.http_port) if self.http_port != 80 else ''}{base}/filesystem.squashfs slate.server=http://{ip}"
+            kargs = f"{args} fetch=http://{ip}{':' + str(self.http_port) if self.http_port != 80 else ''}{base}/filesystem.squashfs slate.server=https://{ip}{':' + str(self.api_port) if self.api_port != 443 else ''}" + (f" slate.pin={self.pin}" if self.pin else "")
             grub = (f"# Written by Slate Server. Changes here are overwritten.\nset default=0\nset timeout={timeout}\n"
                     f"menuentry \"Slate {default_tag}\" {{\n"
                     f"    echo 'Loading Slate {default_tag} from {ip}...'\n"

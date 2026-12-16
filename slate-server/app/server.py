@@ -28,7 +28,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -339,6 +339,89 @@ def update_log():
         return []
 
 
+# ---------------------------------------------------------------- Slate PCs: check-in, messages, links
+# Slate PCs that booted from this server get slate.server=https://<ip> and slate.pin=<certificate
+# SHA-256> on their kernel command line. They check in every 15 s over HTTPS, trusting only this
+# certificate, and get back the active broadcast messages and incident links. No sign-in: any PC on
+# the network can check in, so everything they send is validated, capped and rate-limited.
+CHECKIN_SECS = 15
+ONLINE_SECS = 45                          # missed 3 check-ins: shown as offline
+MAX_CLIENTS = 5000
+MAX_LINKS = 12
+LEVELS = ("info", "warning", "urgent")
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+clients = {}                              # MAC -> what the PC last reported (memory only)
+checkins = {}                             # ip -> recent check-in times, for the rate limit
+
+
+def cert_pin():
+    try:
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(CERT.read_text())).hexdigest()
+    except (OSError, ValueError):
+        return None
+
+
+def clean(v, n):
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(v if v is not None else ""))[:n].strip()
+
+
+def num(v, hi):
+    try:
+        return max(0, min(hi, int(v)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def active_messages(s, now=None):
+    now = now or time.time()
+    return [m for m in s.get("messages", []) if not m.get("ended") and (not m.get("expires") or m["expires"] > now)]
+
+
+def client_payload(s):
+    return {"interval": CHECKIN_SECS, "now": time.time(),
+            "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
+            "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
+
+
+def record_checkin(ip, b):
+    """Returns False when this address is checking in too often."""
+    now = time.time()
+    mac = clean(b.get("id"), 17).lower()
+    if not MAC_RE.match(mac):
+        raise ValueError("id must be a MAC address")
+    with lock:
+        recent = [t for t in checkins.get(ip, []) if now - t < 10]
+        if len(recent) >= 4:
+            return False
+        checkins[ip] = recent + [now]
+        if len(checkins) > 20000:                      # forget addresses that stopped checking in
+            for k in [k for k, v in checkins.items() if now - v[-1] > 60]:
+                del checkins[k]
+        if mac not in clients and len(clients) >= MAX_CLIENTS:
+            del clients[min(clients, key=lambda k: clients[k]["last"])]
+        c = clients.get(mac) or {"first": now}
+        seen = b.get("seen") if isinstance(b.get("seen"), list) else []
+        c.update(mac=mac, ip=ip, last=now, hostname=clean(b.get("hostname"), 63),
+                 image=clean(b.get("image"), 64), model=clean(b.get("model"), 80), ram_mb=num(b.get("ram_mb"), 10 ** 7),
+                 uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
+                 seen=[clean(x, 16) for x in seen[:50]])
+        clients[mac] = c
+    return True
+
+
+def client_list():
+    now = time.time()
+    with lock:
+        out = [{**c, "online": now - c["last"] < ONLINE_SECS} for c in clients.values()]
+    return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
+
+
+def seen_count(mid):
+    now = time.time()
+    with lock:
+        return sum(1 for c in clients.values() if mid in c.get("seen", []) and now - c["last"] < 3600)
+
+
 def local_images():
     out = []
     if not IMAGES.exists():
@@ -527,6 +610,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if method == "POST" and path == "/api/login":
                 return self.login(ip)
+            if method == "POST" and path == "/api/client/checkin":
+                if not record_checkin(ip, self.body_json(limit=8192)):
+                    return self.send_json({"error": "Too many check-ins"}, 429)
+                return self.send_json(client_payload(load_state()))
             tok, sess = self.session()
             if not sess:
                 return self.send_json({"error": "Sign in first", "signedIn": False}, 401)
@@ -551,10 +638,60 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 net = {**nb.status(), "ready": bool(d and nb.ready(d)),
                        "on": bool(s["settings"]["netboot"].get("enabled") and d and nb.ready(d))}
                 u = update_status()
+                fleet = client_list()
                 return self.send_json({**system_info(), "settings": s["settings"], "images": local_images(),
                                        "jobs": dict(jobs), "netboot": net,
+                                       "fleet": {"online": sum(c["online"] for c in fleet), "total": len(fleet),
+                                                 "messages": len(active_messages(s)), "links": len(s.get("links", []))},
                                        "update": {"available": u["available"], "status": u["status"],
                                                   "version": u["latest"] and u["latest"]["version"]}})
+            if method == "GET" and path == "/api/clients":
+                return self.send_json({"clients": client_list(), "now": time.time(), "online_secs": ONLINE_SECS})
+            if method == "POST" and path == "/api/clients/forget":
+                b = self.body_json()
+                with lock:
+                    if b.get("offline"):
+                        now = time.time()
+                        gone = [k for k, c in clients.items() if now - c["last"] >= ONLINE_SECS]
+                    else:
+                        gone = [k for k in [clean(b.get("id"), 17).lower()] if k in clients]
+                    for k in gone:
+                        del clients[k]
+                return self.send_json({"ok": True, "removed": len(gone)})
+            if method == "GET" and path == "/api/messages":
+                now = time.time()
+                with lock:
+                    online = sum(1 for c in clients.values() if now - c["last"] < ONLINE_SECS)
+                act = {m["id"] for m in active_messages(s, now)}
+                msgs = [{**m, "active": m["id"] in act, "seen": seen_count(m["id"])}
+                        for m in reversed(s.get("messages", []))]
+                return self.send_json({"messages": msgs, "links": s.get("links", []), "online": online})
+            if method == "POST" and path == "/api/messages":
+                return self.send_message(user, ip)
+            if method == "POST" and path == "/api/messages/end":
+                mid = clean(self.body_json().get("id"), 16)
+                with lock:
+                    s = load_state()
+                    m = next((m for m in s.get("messages", []) if m["id"] == mid), None)
+                    if not m:
+                        return self.send_json({"error": "No such message"}, 404)
+                    m["ended"] = time.time()
+                    save_state(s)
+                audit(user, ip, f"Ended message: {m['text'][:80]}")
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/links":
+                return self.add_link(user, ip)
+            if method == "POST" and path == "/api/links/remove":
+                lid = clean(self.body_json().get("id"), 16)
+                with lock:
+                    s = load_state()
+                    l = next((l for l in s.get("links", []) if l["id"] == lid), None)
+                    if not l:
+                        return self.send_json({"error": "No such link"}, 404)
+                    s["links"].remove(l)
+                    save_state(s)
+                audit(user, ip, f"Removed link: {l['title']} ({l['url']})")
+                return self.send_json({"ok": True})
             if method == "GET" and path == "/api/update":
                 return self.send_json(update_status())
             if method == "POST" and path == "/api/update/check":
@@ -758,6 +895,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
             audit(user, ip, f"Upload of {tag} failed: {e}")
             return self.send_json({"error": str(e)}, 400)
 
+    def send_message(self, user, ip):
+        b = self.body_json()
+        text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", "", str(b.get("text") or ""))[:600].strip()   # keeps line breaks
+        level = b.get("level")
+        minutes = num(b.get("minutes"), 7 * 24 * 60)
+        if not text:
+            return self.send_json({"error": "Write a message first"}, 400)
+        if len(text) > 500:
+            return self.send_json({"error": "Keep the message under 500 characters"}, 400)
+        if level not in LEVELS:
+            return self.send_json({"error": "Unknown level"}, 400)
+        now = time.time()
+        m = {"id": secrets.token_hex(6), "text": text, "level": level, "created": now,
+             "expires": now + minutes * 60 if minutes else None, "by": user, "ended": None}
+        with lock:
+            s = load_state()
+            s["messages"] = (s.get("messages", []) + [m])[-50:]
+            save_state(s)
+        audit(user, ip, f"Sent {level} message ({f'{minutes} min' if minutes else 'until ended'}): {text[:80]}")
+        return self.send_json({"ok": True, "message": m})
+
+    def add_link(self, user, ip):
+        b = self.body_json()
+        title = clean(b.get("title"), 61)
+        url = clean(b.get("url"), 501)
+        u = urllib.parse.urlsplit(url)
+        if not title or len(title) > 60:
+            return self.send_json({"error": "Give the link a name of up to 60 characters"}, 400)
+        if u.scheme not in ("http", "https") or not u.netloc or len(url) > 500:
+            return self.send_json({"error": "The address must start with https:// (or http://)"}, 400)
+        with lock:
+            s = load_state()
+            links = s.setdefault("links", [])
+            if len(links) >= MAX_LINKS:
+                return self.send_json({"error": f"Up to {MAX_LINKS} links. Remove one first."}, 400)
+            links.append({"id": secrets.token_hex(6), "title": title, "url": url, "created": time.time(), "by": user})
+            save_state(s)
+        audit(user, ip, f"Added link: {title} ({url})")
+        return self.send_json({"ok": True})
+
     def save_settings(self, user, ip):
         b = self.body_json()
         with lock:
@@ -804,6 +981,7 @@ def main():
     first_run()
     global nb
     nb = Netboot(BOOT, BOOT_HTTP_PORT, audit)
+    nb.api_port, nb.pin = PORT, cert_pin()
     refresh_netboot()
     threading.Thread(target=update_checker, daemon=True).start()
     try:

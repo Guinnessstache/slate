@@ -52,6 +52,12 @@ contextBridge.exposeInMainWorld('slate', {
     test: (name) => ipcRenderer.invoke('print:test', name),
     remove: (name) => ipcRenderer.invoke('print:remove', name),
   },
+  // Slate Server (PCs that network-booted): broadcast messages and incident links
+  fleet: {
+    state: () => ipcRenderer.invoke('fleet:state'),
+    seen: (id) => ipcRenderer.send('fleet:seen', id),
+  },
+  onFleet: (f) => on('fleet', f),
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),

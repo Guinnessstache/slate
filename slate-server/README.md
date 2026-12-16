@@ -1,14 +1,14 @@
-# Slate Server (steps 1–2 of 5)
+# Slate Server (steps 1–3 of 5)
 
 The management server for network-booting PCs into Slate during an emergency. It runs on a small
 Debian 13 machine or VM on the same network as the PCs, and you manage it from a browser.
 
 **Built so far:** the web UI over HTTPS, sign-in with a forced password change, pulling Slate images
 from GitHub with a SHA-256 check, uploading an ISO for servers with no internet, choosing the default
-boot image, an activity log (step 1), **network boot** for UEFI and legacy BIOS PCs (step 2), and
-**updates from the dashboard** (from step 5).
-**Not yet:** the client list, broadcast messages and incident links
-(step 3), remote assist (step 4), Wake-on-LAN and backup (step 5). The full design is on
+boot image, an activity log (step 1), **network boot** for UEFI and legacy BIOS PCs (step 2), the
+**PC list, broadcast messages and incident links** (step 3), and **updates from the dashboard** (from
+step 5).
+**Not yet:** remote assist (step 4), Wake-on-LAN and backup (step 5). The full design is on
 the project's plan board.
 
 ## Install from the ISO (recommended)
@@ -92,6 +92,8 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 | **Overview** | Address, version, disk space, and which image PCs will boot |
 | **Images** | Slate releases from GitHub (Stable, Monthly or both). **Download** fetches `SHA256SUMS` first, then the ISO, and keeps it only if the SHA-256 matches. **Upload an ISO** for a server with no internet; paste the SHA-256 to have it checked. **Make default** picks what PCs boot |
 | **Network boot** | Turn network boot on, pick the network port to serve, set how long the boot menu waits. Shows PCs downloading Slate right now, recent boots, and the boot service log |
+| **PCs** | Every Slate PC that booted from this server: name, model, address, MAC, Slate version, memory, uptime, online or offline |
+| **Messages** | Send a message to every Slate PC (Info, Warning or Urgent, ending after a set time or when you end it), see how many PCs have seen it. Manage the **incident links** in every PC's Start menu |
 | **Settings** | **Slate Server software**: the installed version, whether a newer one is out, what's in it, and **Update**. Also the release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
 | **Activity** | Every sign-in, failed sign-in and change, with time and IP address |
 
@@ -121,6 +123,28 @@ Requirements:
 
 If a PC doesn't boot, **Boot service log** on the Network boot page shows whether it asked, what it was
 told, and which files it fetched.
+
+## PCs, messages and incident links
+
+Slate PCs that booted from this server (Slate v0.5.0 or newer) check in every 15 seconds. The network
+boot passes them two things on the kernel command line: `slate.server=https://<server>` and
+`slate.pin=<SHA-256 of the server's certificate>`. A PC only talks to a server showing exactly that
+certificate, so another machine on the network can't pretend to be the server and push fake messages
+or links. PCs started from a USB stick don't know a server and don't check in.
+
+What the PCs show:
+| Level | On the PC |
+|---|---|
+| Info | A notice for 12 seconds and a message button in the taskbar |
+| Warning | Slate comes to the front with the message, even over the browser |
+| Urgent | Same, plus a red banner at the top of the desktop and a red, pulsing taskbar button, until the message ends |
+
+Incident links appear in every PC's Start menu under **From IT** (up to 12; `https://` or `http://`
+only) and open in the browser. A PC that loses the server keeps showing what it already had.
+
+The check-in needs no sign-in, so the server treats it as untrusted: it accepts only a MAC address
+as the ID, caps every field's length, rate-limits each address, and keeps at most 5,000 PCs. The PC
+list is kept in memory and starts over when the server restarts; messages and links are saved.
 
 ## Updating Slate Server
 
@@ -224,6 +248,21 @@ answering only boot requests, using the real Slate v0.4.0 image:
 - The router kept handing out the addresses; Slate Server only added the boot information.
 - The UI showed each download and listed the boot in **Recent boots**.
 - The downloaded system file was byte-for-byte identical, and partial (range) requests worked.
+
+## Tested (step 3)
+
+- The real Slate shell (Electron) against a running server: the right certificate pin connected; a
+  wrong pin was refused before anything was sent; a missing pin or a plain `http://` address meant
+  no check-in at all.
+- An urgent and an info message arrived together in one dialog; the urgent one stayed as a red banner
+  and a red taskbar button. When the server ended it, the banner went away within one check-in, and a
+  new warning popped up on its own.
+- Links appeared under **From IT** in the Start menu. Links already there at startup weren't
+  announced; one added while the PC was running was.
+- Line breaks in messages came through; `javascript:` and `file:` links, empty messages and unknown
+  levels were refused. **Seen on** counted the PCs that had shown the message.
+
+Not tested yet: real PCs (needs a Slate v0.5.0 image), and many PCs at once.
 
 ## Tested (updates)
 

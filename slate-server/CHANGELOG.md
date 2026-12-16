@@ -2,6 +2,15 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.4.0
+- **PCs page.** Every Slate PC that booted from this server checks in every 15 seconds: name, model,
+  address, MAC, Slate version, memory and how long it's been up. Needs Slate v0.5.0 or newer.
+- **Messages page.** Send a message to every Slate PC: Info shows in the taskbar, Warning pops up,
+  Urgent pops up and stays on screen until it ends. See how many PCs have seen it, and end it early.
+- **Incident links.** Up to 12 links in every Slate PC's Start menu, under From IT.
+- PCs trust only this server: the network boot gives them its certificate's SHA-256, so another
+  machine on the network can't pretend to be the server and push messages or links.
+
 ## 0.3.0
 - **Updates from the dashboard.** Settings > Slate Server software shows when a new version is out,
   what's in it, and installs it with one click. The download is checked against its SHA-256 first,
