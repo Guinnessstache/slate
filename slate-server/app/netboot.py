@@ -10,6 +10,7 @@ How a PC boots:
      system image into RAM over HTTP (fetch=), so the PC keeps working if the server goes away.
 """
 import ipaddress
+import ipaddress
 import json
 import os
 import re
@@ -184,7 +185,11 @@ class Netboot:
                     f"# this only tells PCs that ask for a network boot where to boot from.\n"
                     f"port=0\nlog-dhcp\nleasefile-ro\ninterface={iface['name']}\nbind-dynamic\n"
                     f"dhcp-range={iface['network']},proxy,{iface['netmask']}\n"
-                    f"pxe-prompt=\"Slate Server\",0\n"
+                    # Other subnets (VLANs) whose routers relay DHCP to this server (ip helper-address):
+                    # dnsmasq answers the relayed requests the same way.
+                    + "".join(f"# {re.sub(r'[^ -~]', '', str(sub.get('name') or 'subnet'))[:40]}\ndhcp-range={net.network_address},proxy,{net.netmask}\n"
+                              for sub in nb.get("subnets") or [] for net in [ipaddress.ip_network(sub["cidr"])])
+                    + f"pxe-prompt=\"Slate Server\",0\n"
                     f"pxe-service=x86PC,\"Slate (BIOS)\",pxelinux\n"
                     f"pxe-service=BC_EFI,\"Slate (UEFI)\",bootx64.efi\n"
                     f"pxe-service=X86-64_EFI,\"Slate (UEFI)\",bootx64.efi\n"

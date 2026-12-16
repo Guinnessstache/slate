@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -52,7 +52,7 @@ DEFAULT_SETTINGS = {
     "keep": 3,                            # images kept on disk (the default one is never removed)
     "api": "https://api.github.com",      # overridable for testing or a mirror
     "default_image": None,
-    "netboot": {"enabled": False, "iface": None, "timeout": 5, "default": "slate"},
+    "netboot": {"enabled": False, "iface": None, "timeout": 5, "default": "slate", "subnets": []},
     # Sessions on Slate PCs: idle wipe in seconds (None: each PC decides), the longest a session may
     # last in seconds (0: no limit), and whether people may change the idle wipe on the PC.
     "sessions": {"idle": None, "max": 0, "locked": False},
@@ -499,6 +499,33 @@ def pcs_saver():
         tmp.replace(PCS_FILE)
 
 
+def clean_subnets(raw):
+    """Other subnets (VLANs) served through a DHCP relay. Each: {cidr, name, wake}."""
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise ValueError("Up to 64 subnets")
+    own = []
+    for i in nb.interfaces():
+        try:
+            own.append(ipaddress.ip_network(f"{i['network']}/{i['prefix']}", strict=False))
+        except (ValueError, KeyError):
+            pass
+    out = []
+    for x in raw:
+        text = str((x or {}).get("cidr") or "").strip()
+        try:
+            net = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            raise ValueError(f"“{text[:40]}” isn't a subnet. Write it like 10.20.0.0/24")
+        if net.version != 4 or not 8 <= net.prefixlen <= 30:
+            raise ValueError(f"{text}: use an IPv4 subnet between /8 and /30")
+        if any(net.overlaps(o) for o in own):
+            raise ValueError(f"{net} is (or overlaps) a network this server is on, so it's already served")
+        if any(net.overlaps(ipaddress.ip_network(o["cidr"])) for o in out):
+            raise ValueError(f"{net} overlaps another subnet in the list")
+        out.append({"cidr": str(net), "name": clean((x or {}).get("name"), 40).strip(), "wake": bool((x or {}).get("wake", True))})
+    return out
+
+
 def wol_packet(mac):
     return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
 
@@ -513,6 +540,15 @@ def wol_targets(last_ip):
             if (last_ip and ipaddress.ip_address(last_ip) in net) or i["name"] == load_state()["settings"]["netboot"].get("iface"):
                 out.append(str(net.broadcast_address))
     except (ValueError, OSError, KeyError):
+        pass
+    # a PC last seen on one of the relayed subnets: its subnet's broadcast address, which the router
+    # passes on only if directed broadcasts are allowed on that VLAN
+    try:
+        for sub in load_state()["settings"]["netboot"].get("subnets") or []:
+            net = ipaddress.ip_network(sub["cidr"])
+            if sub.get("wake") and last_ip and ipaddress.ip_address(last_ip) in net:
+                out.append(str(net.broadcast_address))
+    except (ValueError, KeyError):
         pass
     return list(dict.fromkeys(out + ["255.255.255.255"]))
 
@@ -1644,11 +1680,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if b["default"] not in ("slate", "local"):
                             return self.send_json({"error": "Unknown choice"}, 400)
                         n["default"] = b["default"]
+                    if "subnets" in b:
+                        try:
+                            n["subnets"] = clean_subnets(b["subnets"])
+                        except ValueError as e:
+                            return self.send_json({"error": str(e)}, 400)
                     save_state(s)
                 r = refresh_netboot()
-                audit(user, ip, f"Network boot {'on' if n['enabled'] else 'off'}"
-                      f" (interface {n.get('iface') or 'automatic'}, menu {n['timeout']} s, "
-                      f"{'starts the PC' + chr(39) + 's own system' if n.get('default') == 'local' else 'starts Slate'})")
+                if "subnets" in b:
+                    audit(user, ip, "Network boot subnets: " + (", ".join(f"{x['cidr']}" + (f" ({x['name']})" if x["name"] else "")
+                                                                         for x in n["subnets"]) or "this server's own subnet only"))
+                else:
+                    audit(user, ip, f"Network boot {'on' if n['enabled'] else 'off'}"
+                          f" (interface {n.get('iface') or 'automatic'}, menu {n['timeout']} s, "
+                          f"{'starts the PC' + chr(39) + 's own system' if n.get('default') == 'local' else 'starts Slate'})")
                 return self.send_json({"ok": True, **(r or {})})
             if method == "GET" and path == "/api/releases":
                 try:

@@ -170,6 +170,27 @@ That's where the **When a PC network-boots** setting on the Network boot page co
 So PCs can be set to network-boot first permanently and still start Windows normally; on an incident
 day, switch to **Start Slate** and every PC that restarts, or that you wake, comes up in Slate.
 
+## Segmented networks (VLANs)
+
+Out of the box, network boot answers PCs on this server's own subnet. On a segmented network, list
+the other subnets under Network boot > **Other subnets (VLANs)**, then on each one's gateway add this
+server as an extra DHCP relay target, alongside your real DHCP server (Cisco and HPE/Aruba:
+`ip helper-address <server IP>` on the VLAN interface; Juniper: the `dhcp-relay` server group). The
+boot service (dnsmasq) gets one `dhcp-range=<subnet>,proxy` line per subnet and answers the relayed
+requests just as it does locally: boot offers only, never addresses. A subnet that isn't listed gets
+no answer. Between the subnets, PCs need to reach the server on UDP 67 and 4011, UDP 69 (TFTP),
+TCP 80 (the system image) and TCP 443 (check-ins and everything else).
+
+**Wake-on-LAN** across subnets goes to the subnet's broadcast address (directed broadcast). Routers
+drop those unless they're allowed on that VLAN (Cisco: `ip directed-broadcast`, ideally limited by an
+ACL to this server); untick Wake-on-LAN for a subnet to skip it. Where relayed boot offers are blocked,
+DHCP options 66 and 67 work across subnets too.
+
+Tested with dnsmasq in its own network namespace behind a routed link and a stand-in router relaying
+a UEFI PXE client's request from 10.20.0.0/24: a listed subnet got a proxy boot offer back through
+the relay (no address handed out); an unlisted one got nothing ("no address range available"). The
+generated configuration passes `dnsmasq --test`, and names can't add lines to it.
+
 ## Digital signage
 
 The **Signage** page turns Slate PCs into signs. A **group** is a set of PCs that show the same thing:

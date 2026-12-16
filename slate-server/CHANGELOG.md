@@ -2,6 +2,13 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.10.0
+- **Other subnets (VLANs)** on the Network boot page. List the subnets of a segmented network and
+  PCs there can network-boot through a DHCP relay (`ip helper-address` pointing at this server), still
+  in proxy mode, so this server never hands out addresses. Wake-on-LAN reaches PCs last seen on a
+  listed subnet through its broadcast address (directed broadcast), and the page shows how many Slate
+  PCs have checked in from each subnet. The page also lists what to set on the router and firewall.
+
 ## 0.9.0
 - **Digital signage** (new Signage page). Make groups of Slate PCs that show web pages, images and
   videos full-screen. Each group has playlists (a time per item; videos can play to their end), a
