@@ -129,6 +129,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .dev{list-style:none;margin:0;padding:0}
 .dev li{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--wln)}
 .dev .nn{flex:1}
+.padd{display:flex;gap:8px;max-width:420px;margin:8px 0}.padd input{flex:1;height:40px;border-radius:9px;border:1px solid var(--wln);background:var(--fld);padding:0 12px;font-size:15px;color:inherit}
 .vrow{display:flex;align-items:center;gap:12px;margin:6px 0}
 .vrow .vn{width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--mut)}
 #toast.inbar{bottom:5px;right:auto;left:50%;transform:translateX(-50%);padding:9px 16px;border-left:0;border-radius:19px;box-shadow:none;background:var(--acc);color:#fff;white-space:nowrap}
@@ -396,6 +397,10 @@ function drawVolPop(){
  const r=$('#vpVol');r.oninput=()=>{$('#volPop .vn').textContent=r.value+'%'};r.onchange=()=>setAudio('output',{volume:r.value/100,muted:false});
  $('#vpMore').onclick=()=>{$('#volPop').hidden=true;openApp('settings','sound')};
 }
+const PR={st:null,busy:''};
+const printReal=()=>NATIVE&&PR.st&&PR.st.available;
+async function refreshPrint(){if(!NATIVE)return;const old=JSON.stringify(PR.st);PR.st=await window.slate.print.state();if(JSON.stringify(PR.st)===old)return;
+ for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='print'&&!PR.busy){const inp=$('[data-pa]',w.el);if(inp&&(inp.value||document.activeElement===inp))continue;w.redraw()}}
 const BT={st:null,busy:''};
 const btReal=()=>NATIVE&&BT.st&&BT.st.available;
 async function refreshBt(){if(!NATIVE)return;BT.st=await window.slate.bt.state();for(const w of S?.wins?.values()||[])if(w.app==='settings'&&w.tab==='bt')w.redraw()}
@@ -609,6 +614,10 @@ function mkCalc(c,w){
 }
 
 function mkSettings(c,w,tab){
+ c.onsubmit=e=>{if(!e.target.closest('.padd'))return;e.preventDefault();if(!NATIVE||PR.busy)return;
+  const ip=$('[data-pa]',c).value.trim();if(!ip)return;
+  PR.busy='add';w.redraw();toast(`Contacting ${ip}…`);
+  window.slate.print.add(ip).then(r=>{PR.busy='';toast(r.ok?'Printer added':r.err);refreshPrint().then(()=>{if(w.tab==='print')w.redraw()})})};
  w.tab=tab||'look';
  const bars=s=>[1,2,3,4].map(i=>`<i class="${i<=s?'y':''}" style="height:${i*25}%"></i>`).join('');
  const panels={
@@ -642,6 +651,14 @@ function mkSettings(c,w,tab){
     <h3>Microphone</h3>${row('input',a.input,'Microphone')}${list(a.sources,a.defaultSource,'input')}
     <p class="mut">Headsets and HDMI screens appear here when plugged in or connected over Bluetooth. Sites still ask before using the microphone.</p>`;
   },
+  print:()=>{
+   if(!printReal())return `<h3>Printers</h3><p class="mut">${NATIVE&&PR.st===null?'Looking for printers…':'Printing works on the Slate USB image. Printers on the same network show up here by themselves, and USB printers as soon as they are plugged in. No drivers or print server needed.'}</p>`;
+   const st={idle:'Ready',printing:'Printing',disabled:'Paused',found:'Found on the network'};
+   const rows=PR.st.printers.map(p=>`<li><span class="nn">${esc(p.label)}<small>${[p.isDefault?'Default':'',p.kind==='usb'?'USB':'Network',st[p.status]||p.status,p.jobs?`${p.jobs} job${p.jobs==1?'':'s'} waiting`:''].filter(Boolean).join(' · ')}</small></span>${PR.busy===p.name?'<span class="mut">Working…</span>':`${p.isDefault?'':`<button data-pd="${esc(p.name)}">Make default</button>`}<button data-pt="${esc(p.name)}">Test page</button>${p.manual?`<button data-px="${esc(p.name)}">Remove</button>`:''}`}</li>`).join('');
+   return `<h3>Printers</h3>${rows?`<ul class="dev">${rows}</ul>`:'<p class="mut">No printers found yet. Printers on this network appear within a few seconds, and USB printers when plugged in. Most printers made since about 2015 work without drivers.</p>'}
+    <h3>Add a printer by address</h3><p class="mut">If a network printer doesn't show up, type its IP address. It's on the printer's network settings screen or configuration printout.</p>
+    <form class="padd"><input data-pa aria-label="Printer IP address" placeholder="10.1.2.50" autocomplete="off" spellcheck="false"><button type="submit"${PR.busy==='add'?' disabled':''}>${PR.busy==='add'?'Adding…':'Add'}</button></form>
+    <p class="mut">Print from any web page with Ctrl+P. Printers you add are forgotten at shutdown, like everything else.</p>`},
   bt:()=>{
    if(!btReal())return `<h3>Bluetooth</h3><p class="mut">${NATIVE&&BT.st===null?'Checking for a Bluetooth adapter…':'Bluetooth works on the Slate USB image: pair headsets, mice and keyboards here. Pairings are forgotten at shutdown, so devices are paired again each session.'}</p>`;
    const b=BT.st;
@@ -658,12 +675,16 @@ function mkSettings(c,w,tab){
   about:()=>{const a=imageAge();return `<h3>Slate ${esc(BUILD?BUILD.version:'demo')}</h3><dl class="ab">${BUILD?`<dt>Built</dt><dd>${esc(new Date(BUILD.built).toLocaleDateString([],{dateStyle:'medium'}))}${a!=null?` (${a} day${a==1?'':'s'} ago${a>(CONFIG.maxImageAgeDays||30)?', <b style="color:#ffb020">out of date</b>':''})`:''}</dd><dt>Commit</dt><dd>${esc(BUILD.commit)}</dd><dt>Electron</dt><dd>${esc(BUILD.electron)}</dd>`:''}<dt>Base</dt><dd>Debian 13 "trixie", live-boot</dd><dt>Compositor</dt><dd>cage (Wayland kiosk)</dd><dt>Shell</dt><dd>Electron running this HTML desktop</dd><dt>Storage</dt><dd>Read-only squashfs plus a tmpfs overlay capped at ${CONFIG.overlayCapMB} MB</dd><dt>Browser data</dt><dd>In-memory session partition</dd><dt>Power key</dt><dd>logind HandlePowerKey=ignore, so the shell asks first</dd><dt>Uptime</dt><dd>${up()}</dd></dl>`}
  });
  if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();
- const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
+ const draw=()=>{if(c.dataset.shown!==w.tab){c.dataset.shown=w.tab;if(w.tab==='sound')refreshAudio();if(w.tab==='bt')refreshBt();if(w.tab==='print')refreshPrint()}c.innerHTML=`<div class="st"><nav>${[['look','Appearance'],['net','Network'],['sound','Sound'],['bt','Bluetooth'],['print','Printers'],['session','Session'],['about','About']].map(([k,l])=>`<button data-tab="${k}" class="${w.tab===k?'on':''}">${l}</button>`).join('')}</nav><div class="sp">${panels[w.tab]()}</div></div>`};
  w.redraw=draw;
  c.onclick=e=>{
   const g=k=>e.target.closest(`[data-${k}]`)?.dataset[k];
   let v;
   if((v=g('tab'))){w.tab=v;draw();return}
+  const prDo=(name,call,done)=>{PR.busy=name;draw();call.then(r=>{PR.busy='';toast(r&&r.ok?done:(r&&r.err)||'That did not work');refreshPrint().then(()=>{if(w.tab==='print')draw()})})};
+  if((v=g('pd'))){prDo(v,window.slate.print.setDefault(v),'Default printer set');return}
+  if((v=g('pt'))){prDo(v,window.slate.print.test(v),'Test page sent');return}
+  if((v=g('px'))){prDo(v,window.slate.print.remove(v),'Printer removed');return}
   if((v=g('w'))!=null){if(v==='none')S.img=null;else{S.wall=v;S.img=null}applyTheme();draw();return}
   if((v=g('c'))){S.acc=v;applyTheme();draw();return}
   if((v=g('y'))){S.style=v;applyTheme();draw();return}
@@ -794,6 +815,7 @@ function tick(){
  if(d.getSeconds()%3===0){if(NATIVE)window.slate.metrics().then(m=>{MET=m;updateTray()});for(const w of S.wins.values())if(w.app==='system')w.refresh()}
  if(NATIVE)window.slate.idle().then(sec=>{if(S)S.sysIdle=sec});
  if(NATIVE&&d.getSeconds()%10===0)refreshNet();
+ if(NATIVE&&d.getSeconds()%5===0&&[...S.wins.values()].some(w=>w.app==='settings'&&w.tab==='print'))refreshPrint();
  if(!S.idle){$('#idle').hidden=true;return}
  // in the shell, typing inside a web page doesn't reach this document, so also use the OS idle time
  const el=Math.min((Date.now()-S.last)/1000,NATIVE&&S.sysIdle!=null?S.sysIdle:Infinity),warn=Math.min(30,S.idle/2),left=Math.ceil(S.idle-el);

@@ -9,7 +9,7 @@ chmod 755 /usr/local/bin/slate-session /usr/local/bin/slate-shell-loop /usr/loca
 if ! id slate >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash slate
 fi
-for g in audio video render input netdev plugdev bluetooth; do
+for g in audio video render input netdev plugdev bluetooth lpadmin; do
   if getent group "$g" >/dev/null; then usermod -aG "$g" slate; fi
 done
 install -o slate -g slate -m 644 /etc/skel/.bash_profile /home/slate/.bash_profile
@@ -22,6 +22,13 @@ chmod 4755 /opt/slate/electron/chrome-sandbox
 
 # Load the default-deny firewall (etc/nftables.conf) at every boot.
 systemctl enable nftables.service
+
+# Printing: CUPS, printer discovery and USB printers. avahi announces only Slate's name,
+# not what it runs (the firewall lets mDNS in so printers can be found).
+systemctl enable cups.service cups-browsed.service avahi-daemon.service || true
+if [ -f /etc/avahi/avahi-daemon.conf ]; then
+  sed -i -E 's/^#?publish-hinfo=.*/publish-hinfo=no/; s/^#?publish-workstation=.*/publish-workstation=no/' /etc/avahi/avahi-daemon.conf
+fi
 
 # Never mount the PC's internal disks on their own: Slate doesn't touch them.
 mkdir -p /etc/udev/rules.d

@@ -548,6 +548,79 @@ ipcMain.handle('usb:eject', async (e, dev) => {
 });
 setInterval(usbPoll, 2500);
 
+/* ---------- printing: CUPS through lpstat / lpadmin / lpoptions / lp (Slate image only) ---------- */
+// No print server and no drivers: avahi finds IPP Everywhere / AirPrint printers on the local
+// network, ipp-usb does the same for USB printers, and CUPS prints to them directly. Chromium
+// lists the same printers in its Print dialog. Anything added here is forgotten at shutdown.
+const LPSTAT = '/usr/bin/lpstat', LPADMIN = '/usr/sbin/lpadmin', LPOPT = '/usr/bin/lpoptions', LP = '/usr/bin/lp';
+const hasCUPS = () => process.platform === 'linux' && fs.existsSync(LPSTAT) && fs.existsSync(LPADMIN);
+const runC = (cmd, args, timeout = 20000) => new Promise((resolve) => execFile(cmd, args,
+  { timeout, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } },
+  (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || (err && err.message) || '').trim() })));
+const QUEUE = /^[A-Za-z0-9_.-]{1,127}$/;
+function labelFor(name, u) {                                       // "Printer at 10.1.2.50" for ones added by address
+  if (/^Printer_/.test(name) && u) { try { return `Printer at ${new URL(u.replace(/^ipps?:/, 'http:')).host}`; } catch (_) {} }
+  return name.replace(/_/g, ' ');
+}
+async function printState() {
+  const [e, v, p, d, o] = await Promise.all([
+    runC(LPSTAT, ['-e']), runC(LPSTAT, ['-v']), runC(LPSTAT, ['-p']), runC(LPSTAT, ['-d']), runC(LPSTAT, ['-o'])]);
+  const uri = new Map(), status = new Map(), jobs = new Map();
+  for (const l of v.out.split('\n')) { const m = /^device for (\S+): (.+)$/.exec(l.trim()); if (m) uri.set(m[1], m[2]); }
+  for (const l of p.out.split('\n')) {
+    const m = /^printer (\S+) (?:is )?(idle|now printing|disabled)/.exec(l.trim());
+    if (m) status.set(m[1], m[2] === 'now printing' ? 'printing' : m[2]);
+  }
+  for (const l of o.out.split('\n')) { const m = /^(\S+)-\d+\s/.exec(l.trim()); if (m) jobs.set(m[1], (jobs.get(m[1]) || 0) + 1); }
+  const def = (/destination: (\S+)/.exec(d.out) || [])[1] || null;
+  const names = new Set([...e.out.split('\n').map((s) => s.trim()).filter(Boolean), ...uri.keys()]);
+  const kind = (u) => !u ? 'network' : /^(ipp|ipps):\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(u) ? 'usb'
+    : /^(dnssd|implicitclass|ipp|ipps):/.test(u) ? 'network' : 'other';
+  const printers = [...names].filter((n) => QUEUE.test(n)).map((name) => ({
+    name, label: labelFor(name, uri.get(name)), uri: uri.get(name) || null, kind: kind(uri.get(name)),
+    // "found": announced on the network; CUPS sets it up the first time something prints to it
+    status: status.get(name) || (uri.has(name) ? 'idle' : 'found'), jobs: jobs.get(name) || 0,
+    isDefault: name === def, manual: /^Printer_/.test(name),                       // added by address in Settings
+  })).sort((a, b) => (b.isDefault - a.isDefault) || a.label.localeCompare(b.label));
+  return { available: true, printers };
+}
+ipcMain.handle('print:state', async (e) => (!fromShell(e) ? null : hasCUPS() ? printState() : { available: false }));
+// Add a printer by its IP address (for networks where announcements don't get through).
+// "-m everywhere" asks the printer itself what it can do, so no driver is needed.
+ipcMain.handle('print:add', async (e, host) => {
+  if (!fromShell(e) || !hasCUPS()) return { ok: false, err: 'Printing works on the Slate USB image.' };
+  const h = String(host || '').trim();
+  if (!/^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9][A-Za-z0-9.-]{0,252})(:\d{1,5})?$/.test(h)) return { ok: false, err: 'Type the printer\'s IP address, like 10.1.2.50 (or 10.1.2.50:8631 for another port).' };
+  const name = `Printer_${h.replace(/[^A-Za-z0-9]/g, '_')}`.slice(0, 120);
+  let last = '';
+  for (const path_ of ['ipp/print', 'ipp', 'printers/ipp']) {       // common IPP Everywhere paths
+    const r = await runC(LPADMIN, ['-p', name, '-E', '-v', `ipp://${h}/${path_}`, '-m', 'everywhere'], 45000);
+    if (r.ok) return { ok: true, name };
+    last = r.err;
+  }
+  await runC(LPADMIN, ['-x', name]);                               // lpadmin can leave a half-made queue behind
+  return { ok: false, err: /Unable to connect|No such|timed out|Unable to get printer attributes/i.test(last)
+    ? `No IPP printer answered at ${h}. Check the address, or the printer may need a driver Slate doesn't have.`
+    : (last.split('\n').pop() || 'Could not add the printer') };
+});
+ipcMain.handle('print:default', async (e, name) => {
+  if (!fromShell(e) || !hasCUPS() || !QUEUE.test(String(name))) return { ok: false };
+  const r = await runC(LPOPT, ['-d', String(name)]);                // per-user default, no admin rights needed
+  return { ok: r.ok, err: r.err };
+});
+ipcMain.handle('print:test', async (e, name) => {
+  if (!fromShell(e) || !hasCUPS() || !QUEUE.test(String(name))) return { ok: false };
+  const page = ['/usr/share/cups/data/testprint', '/usr/share/cups/data/default-testpage.pdf'].find((p) => fs.existsSync(p));
+  if (!page) return { ok: false, err: 'No test page in this image.' };
+  const r = await runC(LP, ['-d', String(name), '-t', 'Slate test page', page], 60000);
+  return { ok: r.ok, err: r.ok ? '' : (r.err.split('\n').pop() || 'The printer did not accept the job') };
+});
+ipcMain.handle('print:remove', async (e, name) => {
+  if (!fromShell(e) || !hasCUPS() || !QUEUE.test(String(name))) return { ok: false };
+  const r = await runC(LPADMIN, ['-x', String(name)]);
+  return { ok: r.ok, err: r.err };
+});
+
 /* ---------- info for the desktop ---------- */
 let BUILD = null;                                        // written by slate-live/build.sh into the image
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8')); } catch (_) {}

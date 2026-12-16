@@ -24,13 +24,14 @@ BIOS/UEFI (Secure Boot OK, signed shim)
 | Taskbar helper | `helper/slate-toplevels.c` | Built by `build.sh` into `/opt/slate/bin`. Lists windows through `wlr-foreign-toplevel` and switches, minimizes and closes them for the taskbar |
 | Keys | `usr/local/bin/slate-ctl` | labwc runs it for volume, mic-mute, power and Super, whichever window has focus, and it tells the shell through a FIFO |
 | Browser policy | `etc/chromium/policies/managed/slate.json` | No encrypted DNS (so the network's DNS filter still applies), no browser sign-in or sync, no password saving or autofill, no extensions, no guest or extra profiles, `file://` blocked except Slate's own downloads |
+| Printing | package list, hook, `etc/nftables.conf` | CUPS, cups-browsed, avahi and `ipp-usb`: driverless printing to network and USB printers, no print server. The firewall lets in mDNS from the local link only; avahi announces Slate's name but not what it runs. `slate` is in `lpadmin` so Settings can add printers |
 | Screen sharing | `etc/xdg-desktop-portal/`, `etc/xdg/xdg-desktop-portal-wlr/` | Teams, Meet and Zoom on the web share the whole screen through `xdg-desktop-portal-wlr`. Not tested yet |
 | Power key | `etc/systemd/logind.conf.d/slate.conf` | logind ignores a tap; labwc passes it to Slate's erase warning. Hold: hard power-off. No spare consoles |
 | RAM cap | `etc/systemd/system/tmp.mount.d/size.conf` | `/tmp` (downloads + browser profile) capped at 25% of RAM |
 | Permissions | `etc/polkit-1/rules.d/50-slate.rules` | The slate user may power off, reboot, manage Wi-Fi, and mount and power off USB drives. Nothing else |
 | Internal disks | hook → udev rule | The PC's own drives are never auto-mounted |
 | Sound + Bluetooth | package list, hook | PipeWire (`wpctl`, `pw-dump`) and BlueZ (`bluetoothctl`) drive Settings > Sound and Settings > Bluetooth; `slate` is in the `bluetooth` group |
-| Firewall | `etc/nftables.conf` | Default-deny inbound: only replies to connections Slate opened, plus DHCP and essential ICMP. No answer to pings |
+| Firewall | `etc/nftables.conf` | Default-deny inbound: only replies to connections Slate opened, plus DHCP, essential ICMP and link-local mDNS (printer discovery). No answer to pings |
 | Defaults | `config/includes.binary/slate/config.json` | Ends up on the stick as `/slate/config.json` |
 
 ## Build it

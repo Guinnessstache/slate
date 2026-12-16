@@ -55,3 +55,14 @@ libspa-0.2-bluetooth
 
 # USB drives (for "Copy to USB")
 udisks2
+
+# Printing without drivers or a print server: CUPS prints to IPP Everywhere / AirPrint
+# printers that avahi finds on the network; ipp-usb makes USB printers look the same
+cups
+cups-client
+cups-browsed
+cups-filters
+ghostscript
+avahi-daemon
+libnss-mdns
+ipp-usb

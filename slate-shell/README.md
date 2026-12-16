@@ -51,6 +51,13 @@ While a browser window is in front, notifications appear inside the taskbar stri
   sign-in, sync, password saving, autofill, extensions and extra profiles, and keep DNS-over-HTTPS
   off so the network's DNS filtering still applies.
 
+**Printing.** No print server and no drivers. avahi finds IPP Everywhere / AirPrint / Mopria
+printers on the local network, `ipp-usb` presents USB printers the same way, and CUPS prints to them.
+Chromium's Print dialog lists them. Settings > Printers lists what CUPS can reach (`lpstat`), adds a
+printer by IP address (`lpadmin -m everywhere`, trying the usual IPP paths and cleaning up if none
+answers), sets the default for the session (`lpoptions -d`), prints a test page (`lp`) and removes
+printers added by address. The slate user is in the `lpadmin` group for this; nothing survives shutdown.
+
 **USB drives.** Every 2.5 seconds the shell lists USB volumes with `lsblk` and mounts new ones with
 `udisksctl` (polkit allows the slate user to mount and power off removable drives). The stick Slate
 booted from is skipped, and a udev rule hides the PC's internal disks from udisks. Files shows the
@@ -59,6 +66,11 @@ first USB drive's top-level files and free space. Copy to USB checks free space,
 Eject syncs, unmounts and powers the drive off, and it isn't remounted until it's unplugged.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
+
+Printing, with a real CUPS and avahi and a virtual driverless printer (`ippeveprinter`): the printer
+appeared in Settings > Printers as found on the network without being added; its test page arrived at
+the printer as a PDF; a bad address and an unreachable one gave clear messages and left no half-made
+queue; adding it by `address:port` worked, and Make default, Test page and Remove all did what they say.
 
 USB, with stand-in `lsblk`, `findmnt` and `udisksctl`: a plugged-in stick was mounted while the boot
 stick and an internal NVMe disk were ignored; Files listed it with free space; the shutdown warning's
@@ -81,5 +93,6 @@ Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth.
 
 - Microsoft sign-in and screen sharing in Chromium.
 - Idle time under labwc: if the OS reports 0, idle wipe fails safe and never wipes.
+- Printing on real network and USB printers, and from Chromium's Print dialog.
 - Copy to USB on real drives, especially NTFS and drives formatted ext4 (Slate can't write to those
   unless they're writable by everyone).

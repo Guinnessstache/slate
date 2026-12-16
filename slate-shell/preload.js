@@ -44,6 +44,14 @@ contextBridge.exposeInMainWorld('slate', {
     eject: (dev) => ipcRenderer.invoke('usb:eject', dev),
   },
   onUsb: (f) => on('usb', f),
+  // printers (CUPS): available:false outside the Slate image
+  print: {
+    state: () => ipcRenderer.invoke('print:state'),
+    add: (host) => ipcRenderer.invoke('print:add', host),
+    setDefault: (name) => ipcRenderer.invoke('print:default', name),
+    test: (name) => ipcRenderer.invoke('print:test', name),
+    remove: (name) => ipcRenderer.invoke('print:remove', name),
+  },
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),
