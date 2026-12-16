@@ -73,7 +73,7 @@ nav.top .btn{min-height:38px;padding:0 14px;font-size:14px}
       <a class="btn" href="demo/">Try it in your browser</a>
       <a class="btn" href="https://github.com/Guinnessstache/slate">View on GitHub</a>
     </div>
-    <div class="facts"><span><b>Free</b> and open source (MIT)</span><span><b>~1.1 GB</b> image</span><span>Runs on <b>4 GB RAM</b> PCs</span><span>Built on <b>Debian 13</b></span></div>
+    <div class="facts"><span><b>Free</b> and open source (MIT)</span><span><b>~1.3 GB</b> image</span><span>Runs on <b>4 GB RAM</b> PCs</span><span>Built on <b>Debian 13</b></span></div>
   </div>
   <img class="shot" src="img/desktop.jpg" width="1440" height="860" alt="The Slate desktop: a browser window on the new-tab page with Gmail, Outlook, Office, Drive, Teams and YouTube shortcuts, a calculator, desktop icons and a taskbar">
 </div></header>
@@ -89,9 +89,9 @@ nav.top .btn{min-height:38px;padding:0 14px;font-size:14px}
   <p class="lead">Most of what people do on a computer happens in a browser now. Slate gives you exactly that and nothing more, on any PC, with no traces left behind.</p>
   <div class="grid3">
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></div><h3>Nothing survives shutdown</h3><p>Logins, cookies, history, downloads and settings all live in RAM. Power off and they're gone, so the next person starts fresh.</p></div>
-    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.4 3 14.6 0 18M12 3c-3 3.4-3 14.6 0 18"/></svg></div><h3>The real web, not a toy</h3><p>Tabs are full Chromium, the same engine as Chrome. Gmail, Outlook, Word, Teams, Drive and YouTube run as they would on any PC.</p></div>
+    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.4 3 14.6 0 18M12 3c-3 3.4-3 14.6 0 18"/></svg></div><h3>The real web, not a toy</h3><p>Web pages open in real Chromium windows, the browser Chrome is built on. Google and Microsoft sign-in, Gmail, Word, Teams calls with camera and mic, Drive and YouTube work as they would on any PC.</p></div>
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Any old PC becomes useful</h3><p>Boots from USB and runs from memory. A laptop with a dead hard drive or an outdated OS still makes a fine web machine.</p></div>
-    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg></div><h3>Locked down by design</h3><p>No admin rights, no command line, no other consoles, and a firewall that blocks every incoming connection. The internal drives are never mounted. Secure Boot is supported.</p></div>
+    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg></div><h3>Locked down by design</h3><p>No admin rights, no command line, no other consoles, and a firewall that blocks every incoming connection. The browser can't save passwords, sync or install extensions. The internal drives are never mounted. Secure Boot is supported.</p></div>
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></div><h3>Set up with one text file</h3><p>Wallpaper, accent color, pinned sites and an idle-wipe timer come from <code>config.json</code> on the stick. Edit it on any PC.</p></div>
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l-6-6 6-6M15 6l6 6-6 6"/></svg></div><h3>Hackable all the way down</h3><p>The whole desktop is one HTML file. Change it, rebuild, and the USB stick boots into your version.</p></div>
   </div>
@@ -109,8 +109,8 @@ nav.top .btn{min-height:38px;padding:0 14px;font-size:14px}
     <h2>Before it forgets, it warns you.</h2>
     <p class="lead" style="margin-bottom:0">Shutting down shows exactly what's about to disappear, so nobody loses a file by surprise.</p>
     <ul class="ticks">
-      <li>Lists downloaded files, unsaved documents, open sign-ins and tabs.</li>
-      <li>Offers to copy your files to a second USB drive first.</li>
+      <li>Lists downloaded files, unsaved documents and open browser windows.</li>
+      <li>Offers to copy your files to a USB drive first. Plug one in and Files shows it, copies to it and ejects it safely. The boot stick and the PC's own disks are never offered.</li>
       <li>A tap of the PC's power button shows the same warning. Holding it still forces power-off.</li>
       <li><b>End session</b> wipes everything in about a second without rebooting, ready for the next person.</li>
       <li>An optional idle timer erases an abandoned session, with a countdown first.</li>
@@ -209,9 +209,9 @@ npm start</pre></div>
   <h2>Where it's at</h2>
   <p class="lead">Slate is an early prototype (v0.4). Here's what works, what's partly done and what's next.</p>
   <div class="status">
-    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real Chromium browser windows, listed in the taskbar</li><li>Downloads into RAM, shown in Files</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Real Wi-Fi panel, tested on hardware</li><li>Monthly rebuilds, checksums and signed releases</li><li>"Image is N days old" warning</li><li>Sound settings: volume, output and mic picker, media keys (tested on hardware)</li><li>Bluetooth pairing, tested on hardware</li><li>Google sign-in, tested on hardware</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li><li>Camera and mic in Teams (v0.3, on hardware)</li></ul></div>
-    <div class="card wip"><h3>Simulated for now</h3><ul><li>Copy to USB (udisks2 is in the image)</li></ul></div>
-    <div class="card todo"><h3>Still to test</h3><ul><li>Screen sharing in Teams and Meet</li><li>Power button and idle time under labwc</li><li>A wide range of PCs and graphics cards</li></ul></div>
+    <div class="card ok"><h3>Working</h3><ul><li>Desktop, windows, taskbar and start menu</li><li>Real Chromium browser windows, listed in the taskbar</li><li>Google sign-in, tested on hardware</li><li>Camera and mic in Teams, tested on hardware</li><li>Downloads into RAM, shown in Files</li><li>Text editor, calculator, files, settings</li><li>Erase on shutdown, End session, idle wipe</li><li>Default-deny inbound firewall</li><li>Real Wi-Fi panel, tested on hardware</li><li>Monthly rebuilds, checksums and signed releases</li><li>"Image is N days old" warning</li><li>Sound settings: volume, output and mic picker, media keys (tested on hardware)</li><li>Bluetooth pairing, tested on hardware</li><li>Copy to and from USB drives, with safe eject</li><li>Live RAM monitor</li><li>Bootable ISO, booted on real hardware</li></ul></div>
+    <div class="card wip"><h3>Next up</h3><ul><li>Printing to network printers</li><li>Network boot (PXE) for whole buildings</li><li>A "responder mode" for IT staff during an incident</li></ul></div>
+    <div class="card todo"><h3>Still to test</h3><ul><li>Copy to USB on real drives (FAT, exFAT, NTFS)</li><li>Screen sharing in Teams and Meet</li><li>Power button and idle time under labwc</li><li>A wide range of PCs and graphics cards</li></ul></div>
   </div>
 </div></section>
 
@@ -229,10 +229,11 @@ npm start</pre></div>
   <div class="faq">
     <details><summary>Will it change anything on my PC?</summary><p>No. Slate runs entirely from the USB stick and RAM, and it never mounts the PC's internal drives. Remove the stick and the PC boots its normal operating system as before.</p></details>
     <details><summary>Can I save anything at all?</summary><p>Only by copying it to a second USB drive, or to a cloud service like Google Drive or OneDrive from the browser. Everything else is erased when the session ends. That's the point.</p></details>
+    <details><summary>Does it work with our web filter?</summary><p>Yes. Slate uses whatever DNS and firewall your network hands it, and its browser is set never to switch to encrypted DNS on its own, so DNS-based filters (the usual way schools meet CIPA rules) keep working. Limit which sites Slate can reach the same way you do for any other device.</p></details>
     <details><summary>Is it a VDI client?</summary><p>Not exactly. It's a thin client for the web. Anything with a browser front end, including Azure Virtual Desktop's web client and other HTML5 remote desktops, works in it.</p></details>
     <details><summary>Does it work with Secure Boot?</summary><p>It's built to. The image uses Debian's signed boot chain. If a PC refuses to boot it, turning Secure Boot off in the firmware settings is the workaround.</p></details>
     <details><summary>How is this different from ChromeOS Flex?</summary><p>ChromeOS Flex is a full, installed operating system tied to Google accounts. Slate is tiny, runs live from USB, keeps nothing, needs no account, and every part of it is open and editable.</p></details>
-    <details><summary>What does the online demo do?</summary><p>It's the same desktop running in your browser, so you can click around. Websites can't load inside it, because Gmail and Office block that, and the downloads and sign-ins there are simulated. On the real USB, web pages open in a full Chromium browser.</p></details>
+    <details><summary>What does the online demo do?</summary><p>It's the same desktop running in your browser, so you can click around. Websites can't load inside it, because Gmail and Office block that, and the downloads, sign-ins and USB drive there are simulated. On the real USB, web pages open in a full Chromium browser.</p></details>
   </div>
 </div></section>
 

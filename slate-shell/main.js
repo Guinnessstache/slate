@@ -414,6 +414,134 @@ ipcMain.handle('bt:act', async (e, action, mac) => {
   return { ok: false, err: 'Unknown action' };
 });
 
+/* ---------- USB drives: udisks2 through lsblk / udisksctl (Slate image only) ---------- */
+// Slate never touches the PC's own disks (a udev rule hides them from udisks). A USB stick
+// that is plugged in gets mounted, listed in Files, and is where "Copy to USB" writes.
+// The stick Slate booted from is never offered.
+const LSBLK = '/usr/bin/lsblk', UDCTL = '/usr/bin/udisksctl';
+const hasUD = () => process.platform === 'linux' && fs.existsSync(LSBLK) && fs.existsSync(UDCTL);
+let bootDisk;                                            // undefined = not looked up yet
+async function findBootDisk() {
+  const src = (await run('/usr/bin/findmnt', ['-n', '-o', 'SOURCE', '/run/live/medium'])).out.trim();
+  if (!src) return null;
+  const pk = (await run(LSBLK, ['-n', '-d', '-o', 'PKNAME', src])).out.trim();
+  return pk ? `/dev/${pk}` : src;
+}
+async function usbVolumes() {
+  if (bootDisk === undefined) bootDisk = await findBootDisk();
+  const r = await run(LSBLK, ['-J', '-b', '-o', 'NAME,PATH,TYPE,TRAN,RM,HOTPLUG,SIZE,LABEL,FSTYPE,MOUNTPOINT,MODEL']);
+  let j; try { j = JSON.parse(r.out); } catch (_) { return []; }
+  const yes = (v) => v === true || v === '1' || v === 1;
+  const out = [];
+  const walk = (dev, disk) => {
+    if (dev.type === 'disk') disk = dev;
+    const usb = disk && (disk.tran === 'usb' || yes(disk.hotplug));
+    if (usb && dev.fstype && disk.path !== bootDisk && dev.path !== bootDisk
+        && !/^(swap|crypto_LUKS|LVM2_member|iso9660|squashfs|udf)$/.test(dev.fstype)) {
+      out.push({ dev: dev.path, disk: disk.path, label: dev.label || (disk.model || '').trim() || 'USB drive',
+        size: Number(dev.size) || 0, fstype: dev.fstype, mount: dev.mountpoint || null });
+    }
+    for (const c of dev.children || []) walk(c, disk);
+  };
+  for (const d of j.blockdevices || []) walk(d, null);
+  return out;
+}
+function listDir(dir) {
+  const files = [];
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith('.') || /^(System Volume Information|\$RECYCLE\.BIN)$/i.test(name)) continue;
+      try { const st = fs.statSync(path.join(dir, name)); if (st.isFile()) files.push({ name, kb: Math.max(1, Math.ceil(st.size / 1024)) }); } catch (_) {}
+    }
+  } catch (_) {}
+  return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+const ejected = new Set();                               // ejected by the user: don't remount until unplugged
+let usbDrives = [], usbSig = '';
+async function usbScan() {
+  if (!hasUD()) return { available: false, drives: [] };
+  let vols = await usbVolumes();
+  for (const d of [...ejected]) if (!vols.some((v) => v.dev === d)) ejected.delete(d);
+  let mounted = false;
+  for (const v of vols) {
+    if (v.mount || ejected.has(v.dev)) continue;
+    const m = await run(UDCTL, ['mount', '-b', v.dev, '--no-user-interaction'], 20000);
+    if (!m.ok) { v.error = m.err.split('\n').pop(); ejected.add(v.dev); } else mounted = true;
+  }
+  if (mounted) vols = await usbVolumes();
+  usbDrives = vols.filter((v) => v.mount && !ejected.has(v.dev)).map((v) => {
+    let free = 0; try { const s = fs.statfsSync(v.mount); free = s.bavail * s.bsize; } catch (_) {}
+    return { ...v, free, files: listDir(v.mount) };
+  });
+  return { available: true, drives: usbDrives };
+}
+let usbBusy = false;
+async function usbPoll() {
+  if (usbBusy || !hasUD()) return;
+  usbBusy = true;
+  try {
+    const st = await usbScan(), sig = JSON.stringify(st);
+    if (sig !== usbSig) { usbSig = sig; send('usb', st); }
+  } finally { usbBusy = false; }
+}
+const usbDrive = (dev) => usbDrives.find((d) => d.dev === dev && d.mount);
+function freeName(dir, name) {
+  const ext = path.extname(name), base = path.basename(name, ext);
+  let n = name, i = 2;
+  while (fs.existsSync(path.join(dir, n))) n = `${base} (${i++})${ext}`;
+  return n;
+}
+ipcMain.handle('usb:state', async (e) => (fromShell(e) ? usbScan() : null));
+// items: [{ name, download: true }] copies from the session's Downloads; [{ name, text }] writes text
+ipcMain.handle('usb:copy', async (e, dev, items) => {
+  const d = fromShell(e) && usbDrive(String(dev));
+  if (!d || !Array.isArray(items)) return { ok: false, err: 'That USB drive is no longer available.' };
+  let need = 0;
+  for (const it of items) {
+    if (it.download) { try { need += fs.statSync(path.join(DL, path.basename(String(it.name)))).size; } catch (_) {} }
+    else need += Buffer.byteLength(String(it.text ?? ''));
+  }
+  let free = 0; try { const s = fs.statfsSync(d.mount); free = s.bavail * s.bsize; } catch (_) {}
+  if (need > free) return { ok: false, err: `Not enough space on ${d.label}: needs ${Math.ceil(need / 1048576)} MB, ${Math.floor(free / 1048576)} MB free.` };
+  const copied = [];
+  try {
+    for (const it of items) {
+      const name = path.basename(String(it.name)).replace(/[<>:"\\|?*]/g, '_');   // also valid on FAT/exFAT/NTFS
+      const dest = path.join(d.mount, freeName(d.mount, name));
+      if (it.download) await fs.promises.copyFile(path.join(DL, path.basename(String(it.name))), dest);
+      else await fs.promises.writeFile(dest, String(it.text ?? ''));
+      copied.push({ from: String(it.name), to: path.basename(dest) });
+    }
+    await run('/usr/bin/sync', []);
+  } catch (err) {
+    return { ok: false, copied, err: /EROFS|EACCES|EPERM/.test(err.code || '') ? `${d.label} is read-only or Slate isn't allowed to write to it.` : `Copy failed: ${err.message}` };
+  } finally { usbSig = ''; usbPoll(); }
+  return { ok: true, copied };
+});
+// Bring a file from the stick into this session's Downloads (in RAM)
+ipcMain.handle('usb:import', async (e, dev, name) => {
+  const d = fromShell(e) && usbDrive(String(dev));
+  if (!d) return { ok: false, err: 'That USB drive is no longer available.' };
+  const src = path.join(d.mount, path.basename(String(name)));
+  try {
+    const dest = path.join(DL, freeName(DL, path.basename(src)));
+    await fs.promises.copyFile(src, dest);
+    return { ok: true, name: path.basename(dest) };
+  } catch (err) { return { ok: false, err: `Couldn't copy it: ${err.message}` }; }
+});
+ipcMain.handle('usb:eject', async (e, dev) => {
+  const d = fromShell(e) && usbDrive(String(dev));
+  if (!d) return { ok: false, err: 'That USB drive is no longer available.' };
+  await run('/usr/bin/sync', []);
+  const u = await run(UDCTL, ['unmount', '-b', d.dev, '--no-user-interaction'], 30000);
+  if (!u.ok) return { ok: false, err: /busy/i.test(u.err) ? 'The drive is busy. Close anything using it and try again.' : u.err.split('\n').pop() };
+  ejected.add(d.dev);
+  await run(UDCTL, ['power-off', '-b', d.disk, '--no-user-interaction'], 20000);   // fine if it refuses: it's unmounted
+  usbSig = ''; await usbPoll();
+  return { ok: true };
+});
+setInterval(usbPoll, 2500);
+
 /* ---------- info for the desktop ---------- */
 let BUILD = null;                                        // written by slate-live/build.sh into the image
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8')); } catch (_) {}

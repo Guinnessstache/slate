@@ -36,6 +36,14 @@ contextBridge.exposeInMainWorld('slate', {
     power: (on) => ipcRenderer.invoke('bt:power', on),
     act: (action, mac) => ipcRenderer.invoke('bt:act', action, mac),
   },
+  // USB drives (udisks2): available:false outside the Slate image
+  usb: {
+    state: () => ipcRenderer.invoke('usb:state'),
+    copy: (dev, items) => ipcRenderer.invoke('usb:copy', dev, items),
+    import: (dev, name) => ipcRenderer.invoke('usb:import', dev, name),
+    eject: (dev) => ipcRenderer.invoke('usb:eject', dev),
+  },
+  onUsb: (f) => on('usb', f),
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),

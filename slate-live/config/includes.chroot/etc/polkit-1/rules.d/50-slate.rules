@@ -12,4 +12,5 @@ polkit.addRule(function (action, subject) {
   if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0) return polkit.Result.YES;
   if (action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0) return polkit.Result.YES;
   if (action.id === "org.freedesktop.udisks2.eject-media") return polkit.Result.YES;
+  if (action.id === "org.freedesktop.udisks2.power-off-drive") return polkit.Result.YES;
 });

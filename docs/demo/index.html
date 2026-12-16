@@ -206,6 +206,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .cap{display:grid;gap:8px;padding:12px 14px;border-radius:10px;background:var(--fld);margin-bottom:12px}
 .cap div:first-child{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px}
 .cap b{font-weight:500}.cap small{color:var(--mut)}
+.cap [data-ej]{justify-self:start;min-height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--wln);background:var(--wbg);font-weight:500}
 .cb{height:6px;border-radius:3px;background:var(--wln);overflow:hidden}.cb i{display:block;height:100%;background:var(--acc);min-width:2px}
 .fl{list-style:none;margin:0;padding:0;display:grid}
 .fl li{display:flex;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--wln);flex-wrap:wrap}
@@ -332,7 +333,7 @@ const HW={usb:false,files:[],mute:false};
 let S=null;
 const fresh=()=>{S={wins:new Map(),z:10,nid:1,act:null,files:[],signed:new Set(),wall:CONFIG.wallpaper,img:null,acc:CONFIG.accent,style:CONFIG.windowStyle,idle:CONFIG.idleWipeMinutes*60,wifi:NATIVE?null:'Library-Guest',eth:false,last:Date.now(),boot:Date.now(),busy:false}};
 
-const fmt=kb=>kb<1024?`${kb} KB`:`${(kb/1024).toFixed(1)} MB`;
+const fmt=kb=>kb<1024?`${kb} KB`:kb<1048576?`${(kb/1024).toFixed(1)} MB`:`${(kb/1048576).toFixed(1)} GB`;
 const totalKB=()=>S.files.reduce((a,f)=>a+f.kb,0);
 const host=u=>{try{return new URL(u).hostname}catch(e){return u}};
 const siteFor=u=>SITES.find(s=>host(s.u)===host(u));
@@ -417,8 +418,26 @@ function addFile(name,kb,dir,text){
  const f={id:S.nid++,name:n,kb,dir,text:text??null,onUsb:false};S.files.push(f);return f;
 }
 function filesChanged(){for(const w of S.wins.values())w.refresh?.();updateTray()}
-function copyToUsb(f){HW.files=HW.files.filter(x=>x.name!==f.name);HW.files.push({...f,id:'u'+f.id+Date.now()});f.onUsb=true}
-function copyAll(){const l=S.files.filter(f=>!f.onUsb);l.forEach(copyToUsb);filesChanged();toast(`Copied ${l.length} file${l.length==1?'':'s'} to the USB drive`)}
+/* USB: simulated in the demo (System app button); real drives through udisks2 in the shell */
+const usbReal=()=>NATIVE&&HW.drive;
+async function usbCopy(list){
+ if(!list.length)return true;
+ if(!usbReal()){for(const f of list){HW.files=HW.files.filter(x=>x.name!==f.name);HW.files.push({...f,id:'u'+f.id+Date.now()});f.onUsb=true}filesChanged();return true}
+ toast(`Copying ${list.length} file${list.length==1?'':'s'} to ${HW.drive.label}…`);
+ const r=await window.slate.usb.copy(HW.drive.dev,list.map(f=>f.real?{name:f.name,download:true}:{name:f.name,text:f.text??''}));
+ for(const c of r.copied||[]){const f=list.find(x=>x.name===c.from);if(f){f.onUsb=true;f.usbName=c.to}}
+ filesChanged();if(!r.ok){toast(r.err||'Copy failed');return false}return true;
+}
+async function copyToUsb(f){if(await usbCopy([f]))toast(`Copied ${f.name} to ${usbReal()?HW.drive.label:'the USB drive'}`)}
+async function copyAll(){const l=S.files.filter(f=>!f.onUsb);const ok=await usbCopy(l);if(ok)toast(`Copied ${l.length} file${l.length==1?'':'s'} to ${usbReal()?HW.drive.label:'the USB drive'}`);return ok}
+function onUsbState(st){
+ const d=st&&st.available?st.drives[0]||null:null,had=HW.drive?.dev;
+ HW.drive=d;HW.usb=!!d;HW.files=d?d.files.map(x=>({id:'u:'+x.name,name:x.name,kb:x.kb,usbReal:true})):[];
+ if(S){for(const f of S.files)if(f.onUsb&&d&&!HW.files.some(x=>x.name===(f.usbName||f.name)))f.onUsb=false;
+  if(d&&d.dev!==had)toast(`USB drive ${d.label} connected: ${fmt(Math.round(d.free/1024))} free`);
+  if(!d&&had)toast('USB drive removed');
+  filesChanged()}
+}
 
 function mkBrowser(c,w,url){
  w.tabs=[];w.at=0;
@@ -517,22 +536,24 @@ function hideView(vid){
 function mkFiles(c,w,dir){
  w.dir=dir||'Downloads';
  const row=f=>{const ext=(f.name.split('.').pop()||'').slice(0,4),usb=w.dir==='USB';
-  return `<li data-f="${f.id}"><span class="ext">${esc(ext)}</span><span class="nm">${esc(f.name)}<small>${fmt(f.kb)}${!usb&&f.onUsb?' · copied to USB':''}</small></span><span class="fa">${f.text!=null||(f.url&&/\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(f.name))?'<button data-a="open">Open</button>':''}${!usb&&HW.usb&&!f.onUsb?'<button data-a="usb">Copy to USB</button>':''}${usb?'':'<button data-a="del">Delete</button>'}</span></li>`};
+  return `<li data-f="${f.id}"><span class="ext">${esc(ext)}</span><span class="nm">${esc(f.name)}<small>${fmt(f.kb)}${!usb&&f.onUsb?' · copied to USB':''}</small></span><span class="fa">${f.text!=null||(f.url&&/\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(f.name))?'<button data-a="open">Open</button>':''}${!usb&&HW.usb&&!f.onUsb?'<button data-a="usb">Copy to USB</button>':''}${usb&&f.usbReal?'<button data-a="imp">Copy to Downloads</button>':''}${usb?'':'<button data-a="del">Delete</button>'}</span></li>`};
  w.refresh=()=>{
   if(w.dir==='USB'&&!HW.usb)w.dir='Downloads';
   const usb=w.dir==='USB',list=usb?HW.files:S.files.filter(f=>f.dir===w.dir),kb=totalKB(),cap=CONFIG.overlayCapMB*1024;
   const emp={Downloads:'Nothing downloaded yet. Files you download in the browser land here, in RAM.',Documents:'Save something in Text Editor and it shows up here.',USB:'Copy files here to keep them after shutdown.'}[w.dir];
-  c.innerHTML=`<div class="fm"><nav>${['Downloads','Documents'].map(d=>`<button data-d="${d}" class="${w.dir===d?'on':''}">${d}<span>${S.files.filter(f=>f.dir===d).length}</span></button>`).join('')}${HW.usb?`<button data-d="USB" class="${usb?'on':''}">USB drive<span>${HW.files.length}</span></button>`:''}</nav>
-  <section><div class="cap"><div><b>${usb?'USB drive · keeps files after shutdown':'RAM disk · erased at shutdown'}</b><small>${usb?`${HW.files.length} file${HW.files.length==1?'':'s'}`:`${fmt(kb)} of ${CONFIG.overlayCapMB} MB`}</small></div>${usb?'':`<div class="cb"><i style="width:${Math.min(100,kb/cap*100)}%"></i></div>`}</div>
+  c.innerHTML=`<div class="fm"><nav>${['Downloads','Documents'].map(d=>`<button data-d="${d}" class="${w.dir===d?'on':''}">${d}<span>${S.files.filter(f=>f.dir===d).length}</span></button>`).join('')}${HW.usb?`<button data-d="USB" class="${usb?'on':''}">${esc(usbReal()?HW.drive.label:'USB drive')}<span>${HW.files.length}</span></button>`:''}</nav>
+  <section><div class="cap"><div><b>${usb?'USB drive · keeps files after shutdown':'RAM disk · erased at shutdown'}</b><small>${usb?`${HW.files.length} file${HW.files.length==1?'':'s'}${usbReal()?` · ${fmt(Math.round(HW.drive.free/1024))} free`:''}`:`${fmt(kb)} of ${CONFIG.overlayCapMB} MB`}</small></div>${usb?(usbReal()?'<button data-ej="1">Eject</button>':''):`<div class="cb"><i style="width:${Math.min(100,kb/cap*100)}%"></i></div>`}</div>
   ${list.length?`<ul class="fl">${list.map(row).join('')}</ul>`:`<p class="empty">${emp}</p>`}
-  ${!usb&&!HW.usb&&S.files.length?'<p class="mut">Insert a USB drive (System app) to keep copies after shutdown.</p>':''}</section></div>`;
+  ${!usb&&!HW.usb&&S.files.length?`<p class="mut">${NATIVE?'Plug in a USB drive':'Insert a USB drive (System app)'} to keep copies after shutdown.</p>`:''}</section></div>`;
  };
  c.onclick=e=>{
   const d=e.target.closest('[data-d]');if(d){w.dir=d.dataset.d;w.refresh();return}
+  if(e.target.closest('[data-ej]')&&usbReal()){const lb=HW.drive.label;toast(`Ejecting ${lb}…`);window.slate.usb.eject(HW.drive.dev).then(r=>toast(r.ok?`${lb} can be unplugged now`:r.err));return}
   const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
   const id=e.target.closest('[data-f]').dataset.f,f=[...S.files,...HW.files].find(x=>String(x.id)===id);if(!f)return;
   if(a==='open'){if(f.url)openUrl(f.url);else openText(f)}
-  if(a==='usb'){copyToUsb(f);filesChanged();toast(`Copied ${f.name} to the USB drive`)}
+  if(a==='usb')copyToUsb(f);
+  if(a==='imp')window.slate.usb.import(HW.drive.dev,f.name).then(r=>toast(r.ok?`Copied ${f.name} into Downloads (in RAM)`:r.err));
   if(a==='del'){if(f.real)window.slate.deleteDownload(f.name);S.files=S.files.filter(x=>x!==f);filesChanged()}
  };
  w.refresh();
@@ -697,11 +718,11 @@ function mkSystem(c,w){
   <div class="rb">${r.map(x=>`<i style="width:${x.mb/total*100}%;background:${x.c}" title="${esc(x.n)}"></i>`).join('')}</div>
   <ul class="ml">${r.map(x=>`<li><span class="dot" style="background:${x.c}"></span><span>${esc(x.n)}</span><b>${x.mb} MB</b></li>`).join('')}</ul>
   <p class="mut">${real?'Live numbers from this machine, updated every few seconds.':'Estimates for a 4 GB machine.'} Open Gmail or Office tabs to watch the browser line grow. The desktop shell stays the same size.</p>
-  <h3>Test the stateless flow</h3><div class="row"><button data-x="pwr">Press hardware power button</button><button data-x="usb">${HW.usb?'Eject':'Insert'} USB drive</button><button data-x="end" class="danger">End session</button></div>
+  <h3>Test the stateless flow</h3><div class="row"><button data-x="pwr">Press hardware power button</button>${NATIVE?'':`<button data-x="usb">${HW.usb?'Eject':'Insert'} USB drive</button>`}<button data-x="end" class="danger">End session</button></div>
   <p class="mut">Uptime: ${up()} · USB drive ${HW.usb?`inserted, ${HW.files.length} file${HW.files.length==1?'':'s'}`:'not inserted'}</p></div>`};
  c.onclick=e=>{const x=e.target.closest('[data-x]')?.dataset.x;
   if(x==='pwr'){toast('Power button pressed. logind ignores it, so Slate asks first.');power('shutdown')}
-  if(x==='usb'){HW.usb=!HW.usb;filesChanged();toast(HW.usb?`USB drive inserted${HW.files.length?`, ${HW.files.length} file${HW.files.length==1?'':'s'} on it`:''}`:'USB drive ejected')}
+  if(x==='usb'&&!NATIVE){HW.usb=!HW.usb;filesChanged();toast(HW.usb?`USB drive inserted${HW.files.length?`, ${HW.files.length} file${HW.files.length==1?'':'s'} on it`:''}`:'USB drive ejected')}
   if(x==='end')power('end')};
  w.refresh();
 }
@@ -810,9 +831,9 @@ function power(kind){
  const any=risk.some(r=>!r.startsWith('<li class="ok"'));
  const body=`<p class="warn">${ic('power',18)}<span>Slate keeps nothing. Everything from this session is erased when it ends.</span></p>
   ${any?`<ul class="risk">${risk.join('')}</ul>`:`<p class="mut">Nothing will be lost: no files, sign-ins or open tabs.</p>${saved?`<ul class="risk">${risk.join('')}</ul>`:''}`}
-  ${unsafe.length&&!HW.usb?'<p class="mut">To keep files, insert a USB drive and copy them off first.</p>':''}`;
+  ${unsafe.length&&!HW.usb?`<p class="mut">To keep files, ${NATIVE?'plug in':'insert'} a USB drive and copy them off first.</p>`:''}`;
  const btns=[{t:'Cancel'}];
- if(unsafe.length&&HW.usb)btns.push({t:`Copy ${pl(unsafe.length,'file')} to USB`,fn:()=>{copyAll();power(kind);return false}});
+ if(unsafe.length&&HW.usb)btns.push({t:`Copy ${pl(unsafe.length,'file')} to USB`,fn:()=>{copyAll().then(()=>power(kind));return false}});
  btns.push({t:L[1],cls:'danger',fn:()=>{wipe(kind)}});
  ask({title:L[0],body,btns});
 }
@@ -884,6 +905,7 @@ if(NATIVE){
  sl.onWindows((list,front)=>{XW.clear();for(const x of list)XW.set(x.id,x);XFRONT=front;if(S)renderTasks();const t=$('#toast');if(!t.hidden)t.classList.toggle('inbar',browserOnTop())});
  sl.onDownloads(list=>{if(S)syncDownloads(list)});
  sl.onToast(m=>{if(S)toast(m)});
+ sl.onUsb(onUsbState);sl.usb.state().then(onUsbState);
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
  sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
  sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});

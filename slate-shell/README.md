@@ -48,9 +48,23 @@ While a browser window is in front, notifications appear inside the taskbar stri
 - Chromium is started without Electron's `CHROME_DESKTOP` variable; otherwise its windows report
   Slate's own app id and vanish from the taskbar.
 - Managed policies on the image (`/etc/chromium/policies/managed/slate.json`) turn off browser
-  sign-in, sync, password saving, autofill, extensions and extra profiles.
+  sign-in, sync, password saving, autofill, extensions and extra profiles, and keep DNS-over-HTTPS
+  off so the network's DNS filtering still applies.
+
+**USB drives.** Every 2.5 seconds the shell lists USB volumes with `lsblk` and mounts new ones with
+`udisksctl` (polkit allows the slate user to mount and power off removable drives). The stick Slate
+booted from is skipped, and a udev rule hides the PC's internal disks from udisks. Files shows the
+first USB drive's top-level files and free space. Copy to USB checks free space, never overwrites
+(it adds " (2)"), and runs `sync` afterwards. Copy to Downloads brings a file from the stick into RAM.
+Eject syncs, unmounts and powers the drive off, and it isn't remounted until it's unplugged.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
+
+USB, with stand-in `lsblk`, `findmnt` and `udisksctl`: a plugged-in stick was mounted while the boot
+stick and an internal NVMe disk were ignored; Files listed it with free space; the shutdown warning's
+"Copy 2 files to USB" wrote a downloaded zip and a Text Editor document to it and then showed them as
+safe; Copy to Downloads brought a file back; Eject unmounted and powered it off; plugging it back in
+remounted it.
 
 Real pointer clicks through labwc: opening the browser, clicking an empty part of the taskbar and the
 clock (browser stays in front, notification shows in the taskbar), the start menu and the System app
@@ -67,4 +81,5 @@ Google sign-in in Chromium, Settings > Sound and Settings > Bluetooth.
 
 - Microsoft sign-in and screen sharing in Chromium.
 - Idle time under labwc: if the OS reports 0, idle wipe fails safe and never wipes.
-- Still simulated: copying files to a USB drive (next: udisks2).
+- Copy to USB on real drives, especially NTFS and drives formatted ext4 (Slate can't write to those
+  unless they're writable by everyone).

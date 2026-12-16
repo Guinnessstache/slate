@@ -70,9 +70,9 @@ USB → GRUB → live-boot (read-only squashfs + RAM overlay)
 ## Status
 
 Early prototype (v0.4), tested on real hardware: Google sign-in in Chromium, sound settings, Bluetooth
-pairing, Wi-Fi, the firewall, and camera and mic in Teams. Not tested yet: screen sharing. Still
-simulated: copy to USB. See each folder's README for what has
-been tested and what hasn't.
+pairing, Wi-Fi, the firewall, and camera and mic in Teams. Copying files to and from USB drives is
+built and tested with stand-in disk tools, not yet on real drives. Not tested yet: screen sharing. See
+each folder's README for what has been tested and what hasn't.
 
 ## License
 

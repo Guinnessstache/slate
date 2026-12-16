@@ -9,6 +9,7 @@
   "DefaultBrowserSettingEnabled": false,
   "BackgroundModeEnabled": false,
   "MetricsReportingEnabled": false,
+  "DnsOverHttpsMode": "off",
   "PromptForDownloadLocation": false,
   "RestoreOnStartup": 5,
   "ExtensionInstallBlocklist": ["*"],
