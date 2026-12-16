@@ -1,4 +1,4 @@
-# Slate Server (steps 1–3 of 5)
+# Slate Server (steps 1–4 of 5)
 
 The management server for network-booting PCs into Slate during an emergency. It runs on a small
 Debian 13 machine or VM on the same network as the PCs, and you manage it from a browser.
@@ -6,9 +6,9 @@ Debian 13 machine or VM on the same network as the PCs, and you manage it from a
 **Built so far:** the web UI over HTTPS, sign-in with a forced password change, pulling Slate images
 from GitHub with a SHA-256 check, uploading an ISO for servers with no internet, choosing the default
 boot image, an activity log (step 1), **network boot** for UEFI and legacy BIOS PCs (step 2), the
-**PC list, broadcast messages and incident links** (step 3), and **updates from the dashboard** (from
+**PC list, broadcast messages and incident links** (step 3), **remote desktop** (step 4), and **updates from the dashboard** (from
 step 5).
-**Not yet:** remote assist (step 4), Wake-on-LAN and backup (step 5). The full design is on
+**Not yet:** Wake-on-LAN and backup (step 5). The full design is on
 the project's plan board.
 
 ## Install from the ISO (recommended)
@@ -92,7 +92,7 @@ printed in the terminal. Ctrl+C stops it; settings and images are kept for next 
 | **Overview** | Address, version, disk space, and which image PCs will boot |
 | **Images** | Slate releases from GitHub (Stable, Monthly or both). **Download** fetches `SHA256SUMS` first, then the ISO, and keeps it only if the SHA-256 matches. **Upload an ISO** for a server with no internet; paste the SHA-256 to have it checked. **Make default** picks what PCs boot |
 | **Network boot** | Turn network boot on, pick the network port to serve, set how long the boot menu waits. Shows PCs downloading Slate right now, recent boots, and the boot service log |
-| **PCs** | Every Slate PC that booted from this server: name, model, address, MAC, Slate version, memory, uptime, online or offline |
+| **PCs** | Every Slate PC that booted from this server: name, model, address, MAC, Slate version, memory, uptime, online or offline. **View** and **Control** open its screen in the dashboard |
 | **Messages** | Send a message to every Slate PC (Info, Warning or Urgent, ending after a set time or when you end it), see how many PCs have seen it. Manage the **incident links** in every PC's Start menu |
 | **Settings** | **Slate Server software**: the installed version, whether a newer one is out, what's in it, and **Update**. Also the release channel, how many images to keep (the default is never deleted), the GitHub repository, and your password |
 | **Activity** | Every sign-in, failed sign-in and change, with time and IP address |
@@ -145,6 +145,32 @@ only) and open in the browser. A PC that loses the server keeps showing what it 
 The check-in needs no sign-in, so the server treats it as untrusted: it accepts only a MAC address
 as the ID, caps every field's length, rate-limits each address, and keeps at most 5,000 PCs. The PC
 list is kept in memory and starts over when the server restarts; messages and links are saved.
+
+## Remote desktop
+
+On the **PCs** page, **View** shows a PC's screen; **Control** also lets you use its mouse and
+keyboard. Then choose:
+- **Ask the person first** (the default): Slate comes to the front with *IT wants to see this screen*
+  and **Allow** / **Don't allow**. Nothing is shared unless they allow it; after a minute without an
+  answer the request is cancelled.
+- **Connect now**: for a PC nobody is using. The screen is shared right away.
+
+Either way the PC's taskbar shows a red **IT is viewing (or controlling) this screen · Stop** button
+the whole time, and the person can stop it with one click. Ending the Slate session (or restarting)
+stops it too. Every request, answer, start and end is on the Activity page, with who and for how long.
+
+How it connects:
+1. The PC learns about the request on its next check-in (within 15 seconds), with a one-time token.
+2. Once allowed, it starts `wayvnc` on a Unix socket in its private session folder, so nothing listens
+   on the network, and opens a tunnel out to the server over the same pinned HTTPS as the check-in.
+3. The dashboard's viewer (noVNC, bundled in `app/static/novnc`) connects to the server over a
+   WebSocket; the server joins it to the PC's tunnel. Your browser never connects to the PC directly.
+
+A **View** session runs `wayvnc -d`, which turns input off on the PC itself, so a view-only session
+can't click or type even if the server were tampered with. The WebSocket needs a signed-in session
+and must come from the dashboard's own page (the `Origin` is checked), and the PC's tunnel needs the
+one-time token. One session per PC at a time. Needs Slate v0.6.0 or newer on the PC; older ones show
+"No remote".
 
 ## Updating Slate Server
 
@@ -248,6 +274,23 @@ answering only boot requests, using the real Slate v0.4.0 image:
 - The router kept handing out the addresses; Slate Server only added the boot information.
 - The UI showed each download and listed the boot in **Recent boots**.
 - The downloaded system file was byte-for-byte identical, and partial (range) requests worked.
+
+## Tested (step 4)
+
+The real Slate shell on a headless labwc desktop with real `wayvnc`, a real server, and the dashboard
+in Chromium:
+- **Control, ask first:** the Allow box appeared on the PC; after Allow the screen showed in the
+  dashboard within 3 seconds, and a click in the viewer on the PC's Start button opened its Start
+  menu. **Stop** in the PC's taskbar ended it, and the dashboard and Activity page said "Stopped from
+  the PC", attributed to the person at the PC.
+- **View only, connect now:** no box on the PC, the red *viewing* button appeared, and a click in the
+  viewer did nothing on the PC. **End session** in the dashboard removed the PC's button.
+- **Don't allow:** the dashboard said "The person at the PC said no."
+- Refused: the viewer's WebSocket without signing in (401) or from another site (403), the tunnel and
+  the PC's report with a wrong token, a second session for the same PC, a PC that's offline, a PC
+  whose Slate can't share its screen, and `..` in `/novnc/` paths.
+
+Not tested yet: real PCs and a real network, and how it feels over Wi-Fi.
 
 ## Tested (step 3)
 

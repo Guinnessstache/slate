@@ -1,4 +1,4 @@
-# Slate shell (v0.5)
+# Slate shell (v0.6)
 
 The Slate desktop: wallpaper, taskbar, start menu and Slate's own apps (Files, Text Editor,
 Calculator, Settings, System), written as one HTML page in `renderer/index.html` and run by Electron.
@@ -73,6 +73,13 @@ broadcast messages and incident links: Info messages show as a notice and a task
 and Urgent ones bring Slate to the front in a dialog, Urgent ones also stay as a red banner. Links
 appear in the Start menu under From IT. Without both arguments (a USB boot), nothing is sent.
 For testing, `SLATE_CMDLINE` stands in for `/proc/cmdline`.
+
+**Remote desktop.** When Slate Server asks to see or control the screen, the shell either asks the
+person (Allow / Don't allow, cancelled after 60 seconds) or, for a "connect now" request, goes ahead.
+It then runs `wayvnc` on a Unix socket in the session's private folder (`-d` for view-only, so input
+is turned off here) and opens a tunnel out to the server over the pinned TLS connection, joining the
+two. Nothing listens on the network. A red taskbar button shows the whole time and stops it; ending
+the session stops it too. `SLATE_WAYVNC` overrides the wayvnc path for testing.
 
 ## Tested here (headless labwc 0.7, Electron 45.7.0, Chromium 158)
 

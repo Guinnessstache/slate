@@ -2,6 +2,15 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.5.0
+- **Remote desktop.** View or control any Slate PC from the PCs page, in the dashboard (noVNC).
+  Choose **Ask the person first** (they click Allow; cancelled after a minute without an answer) or
+  **Connect now** (for PCs nobody is using). Either way the PC shows a red *IT is viewing / controlling
+  this screen · Stop* button for the whole session, and every session is on the Activity page.
+- The PC opens the connection to the server, over the same pinned HTTPS as its check-in, so nothing
+  listens on the PC. View-only sessions turn input off on the PC itself.
+- Needs Slate v0.6.0 or newer on the PC; older ones show "No remote" on the PCs page.
+
 ## 0.4.0
 - **PCs page.** Every Slate PC that booted from this server checks in every 15 seconds: name, model,
   address, MAC, Slate version, memory and how long it's been up. Needs Slate v0.5.0 or newer.

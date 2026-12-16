@@ -70,6 +70,17 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 .lv.info{background:#3b82f622;color:#93c5fd}.lv.warning{background:#eab30822;color:#facc15}.lv.urgent{background:#ef444426;color:#fca5a5}
 .msgtext{white-space:pre-wrap;margin:6px 0 4px}
 .on-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:8px}.on-dot.on{background:var(--ok)}
+#rDlg,#viewer{position:fixed;inset:0;z-index:50;background:#000b;display:grid;place-items:center;padding:16px}
+#rDlg .box{width:min(520px,100%);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:22px}
+#rDlg h2{margin:0 0 6px}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:12px;margin:10px 0;cursor:pointer;font-weight:400}
+.opt input{width:auto;margin-top:4px}.opt b{display:block;margin-bottom:2px}.opt:has(input:checked){border-color:var(--acc);background:var(--accs)}
+#viewer{display:flex;flex-direction:column;padding:0;background:#050506;place-items:stretch}
+#viewer .vb{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--line)}
+#viewer .vb .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#vScreen{flex:1;min-height:0;position:relative}
+#vMsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mut);pointer-events:none}
+#vMsg b{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
 .notes{margin:10px 0 0;padding:10px 14px;background:var(--bg3);border-radius:10px;font-size:14px}
 .notes ul{margin:4px 0;padding-left:20px}.notes p{margin:4px 0}
 .note{border-left:3px solid var(--acc);padding:8px 14px;background:var(--bg3);border-radius:0 8px 8px 0;margin:12px 0 0}
@@ -249,6 +260,17 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 </div>
 
 <div id="toast" role="status" hidden></div>
+<div id="rDlg" hidden><form class="box" id="fRemote">
+  <h2 id="rTitle"></h2><p class="mut" style="margin:0 0 4px" id="rSub"></p>
+  <label class="opt"><input type="radio" name="mode" value="ask" checked><span><b>Ask the person first</b>A box on the PC asks them to allow it. Nothing is shared unless they click Allow. If nobody answers within a minute, it's cancelled.</span></label>
+  <label class="opt"><input type="radio" name="mode" value="now"><span><b>Connect now</b>For a PC nobody is using. The screen is shared right away; a red <i>IT is connected · Stop</i> button stays in the PC's taskbar the whole time.</span></label>
+  <p class="mut" style="margin:6px 0 0"><small>Either way, the person at the PC can stop it at any time, and it's recorded on the Activity page.</small></p>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" id="rCancel">Cancel</button><button class="pri" id="rGo">Connect</button></div>
+</form></div>
+<div id="viewer" hidden>
+  <div class="vb"><b id="vHost"></b><span class="badge" id="vKind"></span><span class="grow mut" id="vState"></span><button class="danger" id="vEnd">End session</button></div>
+  <div id="vScreen"><div id="vMsg"></div></div>
+</div>
 
 <script>
 'use strict';
@@ -347,7 +369,7 @@ async function loadPcs(){
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
       <td>${c.ram_mb?(c.ram_mb/1024).toFixed(1)+' GB':'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
-      <td class="act">${c.online?'':`<button data-forget="${esc(c.mac)}">Remove</button>`}</td></tr>`).join('')
+      <td class="act">${!c.online?`<button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}</td></tr>`).join('')
       :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
   }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
 }
@@ -378,8 +400,54 @@ document.addEventListener('click',async e=>{
     if((v=g('end'))){if(!confirm('End this message on every Slate PC?'))return;await api('messages/end',{id:v});toast('Message ended');loadMsgs()}
     else if((v=g('unlink'))){await api('links/remove',{id:v});toast('Link removed');loadMsgs()}
     else if((v=g('forget'))){await api('clients/forget',{id:v});loadPcs()}
+    else if((v=g('rview'))||(v=g('rctl'))){openRemoteDlg(v,e.target.closest('button').dataset.host,!!g('rctl'))}
   }catch(err){toast(err.message)}
 });
+
+/* ---- remote assist: noVNC through the server ---- */
+let RDLG=null,RS=null;
+function openRemoteDlg(mac,host,control){
+  RDLG={mac,host,control};
+  $('#rTitle').textContent=`${control?'Control':'View'} ${host||mac}`;
+  $('#rSub').textContent=control?'You will see the screen and can use its mouse and keyboard.':'You will see the screen only. Your mouse and keyboard do nothing on the PC.';
+  $('#fRemote').mode.value='ask';$('#rDlg').hidden=false;$('#rGo').focus();
+}
+$('#rCancel').onclick=()=>{$('#rDlg').hidden=true};
+$('#fRemote').onsubmit=async e=>{e.preventDefault();const d=RDLG,mode=e.target.mode.value;$('#rDlg').hidden=true;
+  try{const r=await api('remote',{mac:d.mac,mode,control:d.control});startViewer(r,d)}catch(err){toast(err.message)}};
+async function startViewer(r,d){
+  RS={id:r.id,rfb:null,poll:null,live:false};
+  $('#vHost').textContent=d.host||d.mac;$('#vKind').textContent=d.control?'Control':'View only';
+  $('#vMsg').hidden=false;$('#vMsg').innerHTML=`<div><b>${esc(r.message)}</b>${r.mode==='ask'?'The person at the PC is asked to allow it.':''}</div>`;
+  $('#vState').textContent='';$('#viewer').hidden=false;
+  const poll=async()=>{if(!RS||RS.id!==r.id)return;
+    try{const st=await api('remote/'+r.id);
+      if(st.state==='live'){$('#vState').textContent=`Connected since ${new Date(st.started*1000).toLocaleTimeString([],{timeStyle:'short'})}`;$('#vMsg').hidden=true}
+      else if(['waiting','asking','connecting'].includes(st.state)){$('#vMsg').innerHTML=`<div><b>${esc(st.message)}…</b>${st.state==='asking'?'A box on the PC is asking the person to allow it.':''}</div>`}
+      else{viewerEnded(st.message);return}
+    }catch(e){}
+    RS.poll=setTimeout(poll,1000)};
+  poll();
+  try{
+    const {default:RFB}=await import('/novnc/core/rfb.js');
+    if(!RS||RS.id!==r.id)return;
+    const rfb=new RFB($('#vScreen'),`wss://${location.host}/api/remote/${r.id}/ws`,{shared:true});
+    rfb.viewOnly=!d.control;rfb.scaleViewport=true;rfb.clipViewport=false;rfb.focusOnClick=true;
+    rfb.addEventListener('connect',()=>{$('#vMsg').hidden=true;if(d.control)rfb.focus()});
+    rfb.addEventListener('disconnect',()=>{setTimeout(async()=>{if(!RS||RS.id!==r.id)return;try{const st=await api('remote/'+r.id);viewerEnded(st.message)}catch(e){viewerEnded('The connection closed.')}},600)});
+    RS.rfb=rfb;
+  }catch(err){viewerEnded("The viewer couldn't start: "+err.message)}
+}
+function viewerEnded(msg){
+  if(!RS||RS.ended)return;clearTimeout(RS.poll);
+  try{RS.rfb?.disconnect()}catch(e){}
+  for(const c of [...$('#vScreen').children])if(c.id!=='vMsg')c.remove();
+  $('#vMsg').hidden=false;$('#vMsg').innerHTML=`<div><b>Session ended</b>${esc(msg||'')}</div>`;
+  $('#vState').textContent='';$('#vEnd').textContent='Close';RS.ended=true;loadPcs();
+}
+$('#vEnd').onclick=async()=>{if(!RS)return;
+  if(!RS.ended){try{await api('remote/'+RS.id+'/end',{})}catch(e){}viewerEnded('You ended the session.')}
+  else{$('#viewer').hidden=true;$('#vEnd').textContent='End session';RS=null}};
 
 /* ---- updates to Slate Server itself ---- */
 function notesHtml(t){

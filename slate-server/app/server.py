@@ -6,6 +6,7 @@ HTTPS sign-in with a forced password change, pulling Slate images from GitHub (c
 the release's SHA-256), uploading an ISO for offline use, choosing the default image, an audit
 log, and network boot (proxy DHCP + TFTP + HTTP, see netboot.py).
 """
+import base64
 import hashlib
 import hmac
 import http.server
@@ -28,7 +29,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -377,14 +378,15 @@ def active_messages(s, now=None):
     return [m for m in s.get("messages", []) if not m.get("ended") and (not m.get("expires") or m["expires"] > now)]
 
 
-def client_payload(s):
-    return {"interval": CHECKIN_SECS, "now": time.time(),
+def client_payload(s, mac=None):
+    offer = remote_offer(mac) if mac else None
+    return {**({"remote": offer} if offer else {}),"interval": CHECKIN_SECS, "now": time.time(),
             "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
             "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
 
 
 def record_checkin(ip, b):
-    """Returns False when this address is checking in too often."""
+    """Returns the PC's MAC, or False when this address is checking in too often."""
     now = time.time()
     mac = clean(b.get("id"), 17).lower()
     if not MAC_RE.match(mac):
@@ -404,15 +406,17 @@ def record_checkin(ip, b):
         c.update(mac=mac, ip=ip, last=now, hostname=clean(b.get("hostname"), 63),
                  image=clean(b.get("image"), 64), model=clean(b.get("model"), 80), ram_mb=num(b.get("ram_mb"), 10 ** 7),
                  uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
-                 seen=[clean(x, 16) for x in seen[:50]])
+                 seen=[clean(x, 16) for x in seen[:50]],
+                 features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else []) if f in ("remote",)])
         clients[mac] = c
-    return True
+    return mac
 
 
 def client_list():
+    remote_sweep()                                  # requests for PCs that went away expire here too
     now = time.time()
     with lock:
-        out = [{**c, "online": now - c["last"] < ONLINE_SECS} for c in clients.values()]
+        out = [{**c, "online": now - c["last"] < ONLINE_SECS, "remote": remote_for(c["mac"])} for c in clients.values()]
     return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
 
 
@@ -420,6 +424,155 @@ def seen_count(mid):
     now = time.time()
     with lock:
         return sum(1 for c in clients.values() if mid in c.get("seen", []) and now - c["last"] < 3600)
+
+
+# ---------------------------------------------------------------- remote assist
+# The admin asks for a session with one PC. The PC learns about it on its next check-in (with a
+# one-time token) and, if the person allows it or the admin chose "connect now", starts wayvnc on a
+# private socket and opens a tunnel out to this server over its pinned TLS connection. The browser's
+# noVNC connects to /api/remote/<id>/ws (signed in, same origin), and this server joins the two.
+# The PC never listens on the network; a view-only session runs wayvnc with input turned off.
+REMOTE_PICKUP = 30            # seconds for the PC to pick the request up (one check-in is 15 s)
+REMOTE_ANSWER = 75            # and for the person to answer (the PC gives up at 60 s)
+REMOTE_ACTIVE = ("waiting", "asking", "connecting", "live")
+remotes = {}                  # id -> session
+
+
+def remote_for(mac):
+    with lock:
+        r = next((r for r in remotes.values() if r["mac"] == mac and r["state"] in REMOTE_ACTIVE), None)
+    return r and {"id": r["id"], "state": r["state"], "by": r["by"], "control": r["control"]}
+
+
+def remote_public(r):
+    return {k: r[k] for k in ("id", "mac", "host", "mode", "control", "by", "state", "message",
+                              "created", "started", "ended")}
+
+
+def remote_finish(r, state, message, who=None):
+    """End a session once: record why, close both sides, log it."""
+    with lock:
+        if r["state"] not in REMOTE_ACTIVE:
+            return
+        was_live = r["state"] == "live"
+        r.update(state=state, message=message, ended=time.time())
+    r["done"].set()
+    for k in ("pc_sock", "ws_sock"):
+        sk = r.get(k)
+        if sk:
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    what = "control of" if r["control"] else "view of"
+    if was_live:
+        audit(who or r["by"], r["admin_ip"], f"Remote {what} {r['host']} ended after {int(r['ended'] - r['started'])} s: {message}")
+    else:
+        audit(who or r["by"], r["admin_ip"], f"Remote {what} {r['host']} didn't start: {message}")
+
+
+def remote_sweep():
+    now = time.time()
+    with lock:
+        todo = [r for r in remotes.values() if r["state"] in ("waiting", "asking", "connecting")]
+        for k in [k for k, r in remotes.items() if r["state"] not in REMOTE_ACTIVE and now - r["ended"] > 3600]:
+            del remotes[k]
+    for r in todo:
+        if r["state"] == "waiting" and now - r["created"] > REMOTE_PICKUP:
+            remote_finish(r, "failed", "The PC didn't pick up the request. Is it still on?")
+        elif r["state"] in ("asking", "connecting") and now - r["created"] > REMOTE_PICKUP + REMOTE_ANSWER:
+            remote_finish(r, "timeout", "Nobody answered on the PC.")
+
+
+def remote_start(mac, mode, control, user, ip):
+    remote_sweep()
+    with lock:
+        c = clients.get(mac)
+        if not c or time.time() - c["last"] >= ONLINE_SECS:
+            raise ValueError("that PC isn't online")
+        if "remote" not in c.get("features", []):
+            raise ValueError("that PC's Slate can't share its screen (it needs Slate v0.6.0 or newer)")
+    if remote_for(mac):
+        raise ValueError("there's already a remote session with that PC")
+    r = {"id": secrets.token_hex(8), "token": secrets.token_urlsafe(32), "mac": mac,
+         "host": c["hostname"] or mac, "mode": mode, "control": bool(control), "by": user, "admin_ip": ip,
+         "state": "waiting", "message": "Waiting for the PC to check in (up to 15 s)", "created": time.time(),
+         "started": None, "ended": None, "done": threading.Event(), "pc_ready": threading.Event()}
+    with lock:
+        remotes[r["id"]] = r
+    audit(user, ip, f"Asked for remote {'control' if control else 'view'} of {r['host']} ({mac}), "
+                    f"{'asking the person first' if mode == 'ask' else 'connecting without asking'}")
+    return r
+
+
+def remote_offer(mac):
+    """What a PC's check-in answer says about a session waiting for it."""
+    remote_sweep()
+    with lock:
+        r = next((r for r in remotes.values() if r["mac"] == mac and r["state"] == "waiting"), None)
+        if not r:
+            return None
+        r["state"] = "asking" if r["mode"] == "ask" else "connecting"
+        r["message"] = "Waiting for the person at the PC to allow it" if r["mode"] == "ask" else "Connecting"
+    return {"id": r["id"], "token": r["token"], "mode": r["mode"], "control": r["control"], "by": r["by"]}
+
+
+def remote_by_token(rid, token):
+    with lock:
+        r = remotes.get(str(rid or ""))
+    if not r or not hmac.compare_digest(r["token"], str(token or "")):
+        return None
+    return r
+
+
+def remote_report(b):
+    """The PC reports: the person declined, nobody answered, or the PC stopped the session."""
+    r = remote_by_token(b.get("id"), b.get("token"))
+    if not r:
+        return {"error": "Unknown session"}, 404
+    state = b.get("state")
+    who = f"the person at {r['host']}"
+    if state == "denied":
+        remote_finish(r, "denied", "The person at the PC said no.", who)
+    elif state == "timeout":
+        remote_finish(r, "timeout", "Nobody answered on the PC.")
+    elif state == "stopped":
+        remote_finish(r, "ended", "Stopped from the PC.", who)
+    elif state == "failed":
+        remote_finish(r, "failed", "The PC couldn't share its screen: " + clean(b.get("error"), 200))
+    else:
+        return {"error": "Unknown state"}, 400
+    return {"ok": True}, 200
+
+
+def ws_frame(payload, opcode=0x2):
+    n = len(payload)
+    head = bytes([0x80 | opcode]) + (bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big") if n < 65536
+                                     else bytes([127]) + n.to_bytes(8, "big"))
+    return head + payload
+
+
+def ws_read(rfile):
+    """One message from the browser: (opcode, payload), or None when it's gone."""
+    h = rfile.read(2)
+    if len(h) < 2:
+        return None
+    op, n = h[0] & 0x0F, h[1] & 0x7F
+    if not h[1] & 0x80:
+        return None                                    # browsers must mask; anything else isn't one
+    if n == 126:
+        n = int.from_bytes(rfile.read(2), "big")
+    elif n == 127:
+        n = int.from_bytes(rfile.read(8), "big")
+    if n > 16 << 20:
+        return None
+    mask = rfile.read(4)
+    data = bytearray(rfile.read(n))
+    if len(data) < n or len(mask) < 4:
+        return None
+    for i in range(n):
+        data[i] ^= mask[i & 3]
+    return op, bytes(data)
 
 
 def local_images():
@@ -583,6 +736,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path in ("/", "/index.html"):
             return self.static("index.html", "text/html; charset=utf-8")
+        m = re.fullmatch(r"/novnc/((?:core|vendor)/[A-Za-z0-9_./-]+\.js)", path)
+        if m and ".." not in m.group(1):
+            return self.static("novnc/" + m.group(1), "text/javascript; charset=utf-8")
+        m = re.fullmatch(r"/api/remote/([0-9a-f]{16})/ws", path)
+        if m and (self.headers.get("Upgrade") or "").lower() == "websocket":
+            return self.viewer_ws(m.group(1))
         if path.startswith("/api/"):
             return self.api("GET", path)
         self.send_error(404)
@@ -597,7 +756,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.api("POST", path)
 
     def static(self, name, ctype):
-        body = (HERE / "static" / name).read_bytes()
+        try:
+            body = (HERE / "static" / name).read_bytes()
+        except OSError:
+            return self.send_error(404)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -611,9 +773,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/login":
                 return self.login(ip)
             if method == "POST" and path == "/api/client/checkin":
-                if not record_checkin(ip, self.body_json(limit=8192)):
+                mac = record_checkin(ip, self.body_json(limit=8192))
+                if not mac:
                     return self.send_json({"error": "Too many check-ins"}, 429)
-                return self.send_json(client_payload(load_state()))
+                return self.send_json(client_payload(load_state(), mac))
+            if method == "POST" and path == "/api/client/remote":
+                return self.send_json(*remote_report(self.body_json(limit=4096)))
+            if method == "POST" and path == "/api/client/tunnel":
+                return self.pc_tunnel()
             tok, sess = self.session()
             if not sess:
                 return self.send_json({"error": "Sign in first", "signedIn": False}, 401)
@@ -692,6 +859,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     save_state(s)
                 audit(user, ip, f"Removed link: {l['title']} ({l['url']})")
                 return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/remote":
+                b = self.body_json()
+                mode = b.get("mode")
+                if mode not in ("ask", "now"):
+                    return self.send_json({"error": "Unknown mode"}, 400)
+                try:
+                    r = remote_start(clean(b.get("mac"), 17).lower(), mode, bool(b.get("control")), user, ip)
+                except ValueError as e:
+                    return self.send_json({"error": f"Can't connect: {e}."}, 409)
+                return self.send_json(remote_public(r))
+            m = re.fullmatch(r"/api/remote/([0-9a-f]{16})(/end)?", path)
+            if m:
+                remote_sweep()
+                with lock:
+                    r = remotes.get(m.group(1))
+                if not r:
+                    return self.send_json({"error": "No such session"}, 404)
+                if m.group(2) and method == "POST":
+                    remote_finish(r, "ended", f"Ended by {user}.", user)
+                return self.send_json(remote_public(r))
             if method == "GET" and path == "/api/update":
                 return self.send_json(update_status())
             if method == "POST" and path == "/api/update/check":
@@ -934,6 +1121,99 @@ class Handler(http.server.BaseHTTPRequestHandler):
             save_state(s)
         audit(user, ip, f"Added link: {title} ({url})")
         return self.send_json({"ok": True})
+
+    def pc_tunnel(self):
+        """A PC's end of a remote session: after the 101, raw RFB bytes from its wayvnc."""
+        r = remote_by_token(self.headers.get("X-Remote-Id"), self.headers.get("X-Remote-Token"))
+        if not r:
+            return self.send_json({"error": "Unknown session"}, 404)
+        with lock:
+            if r["state"] not in ("asking", "connecting") or r.get("pc_sock"):
+                return self.send_json({"error": "This session has ended"}, 410)
+            r.update(pc_sock=self.connection, pc_rfile=self.rfile, state="connecting",
+                     message="The PC is sharing its screen. Opening the viewer")
+        self.close_connection = True
+        self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: slate-tunnel\r\nConnection: Upgrade\r\n\r\n")
+        self.wfile.flush()
+        self.connection.settimeout(None)
+        r["pc_ready"].set()
+        # The viewer's thread does the relaying; this one just holds the connection open.
+        if not r["done"].wait(REMOTE_ANSWER + 60) and r["state"] == "connecting":
+            remote_finish(r, "failed", "The viewer never connected.")
+        r["done"].wait()
+
+    def viewer_ws(self, rid):
+        """The browser's end: noVNC over a WebSocket, joined to the PC's tunnel."""
+        tok, sess = self.session()
+        host = self.headers.get("Host") or ""
+        if not sess or load_state()["users"].get(sess["user"], {}).get("must_change"):
+            return self.send_error(401)
+        if self.headers.get("Origin") != f"https://{host}":     # another site can't open this socket
+            return self.send_error(403)
+        with lock:
+            r = remotes.get(rid)
+        key = self.headers.get("Sec-WebSocket-Key") or ""
+        if not r or r["state"] not in REMOTE_ACTIVE or r.get("ws_sock") or not re.fullmatch(r"[A-Za-z0-9+/=]{16,40}", key):
+            return self.send_error(410)
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        proto = (self.headers.get("Sec-WebSocket-Protocol") or "").split(",")[0].strip()
+        self.close_connection = True
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {accept}\r\n"
+                          + (f"Sec-WebSocket-Protocol: {proto}\r\n" if re.fullmatch(r"[A-Za-z0-9.-]{1,32}", proto) else "")
+                          + "\r\n").encode())
+        self.wfile.flush()
+        self.connection.settimeout(None)
+        r["ws_sock"] = self.connection
+        wlock = threading.Lock()
+
+        def send(data, op=0x2):
+            with wlock:
+                self.connection.sendall(ws_frame(data, op))
+
+        # Wait for the PC to come through (it may still be asking the person)
+        while not r["pc_ready"].wait(1):
+            if r["state"] not in REMOTE_ACTIVE:
+                try:
+                    send((1000).to_bytes(2, "big") + r["message"].encode()[:120], 0x8)
+                except OSError:
+                    pass
+                return
+        with lock:
+            if r["state"] not in REMOTE_ACTIVE:
+                return
+            r.update(state="live", started=time.time(), message="Connected")
+        audit(r["by"], r["admin_ip"], f"Remote {'control' if r['control'] else 'view'} of {r['host']} started")
+
+        def pc_to_browser():
+            try:
+                while True:
+                    data = r["pc_rfile"].read1(65536)
+                    if not data:
+                        break
+                    send(data)
+            except (OSError, ValueError):
+                pass
+            if r["state"] == "live":
+                try:
+                    send((1000).to_bytes(2, "big") + b"The PC ended the session", 0x8)
+                except OSError:
+                    pass
+            remote_finish(r, "ended", "The PC closed the connection.")
+
+        threading.Thread(target=pc_to_browser, daemon=True).start()
+        try:
+            while r["state"] == "live":
+                msg = ws_read(self.rfile)
+                if msg is None or msg[0] == 0x8:
+                    break
+                if msg[0] == 0x9:
+                    send(msg[1], 0xA)
+                elif msg[0] in (0x0, 0x2) and msg[1]:
+                    r["pc_sock"].sendall(msg[1])
+        except (OSError, ValueError):
+            pass
+        remote_finish(r, "ended", "The viewer was closed.")
 
     def save_settings(self, user, ip):
         b = self.body_json()

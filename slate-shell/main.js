@@ -249,6 +249,8 @@ ipcMain.on('dl:delete', (e, name) => {
 
 /* ---------- the stateless parts ---------- */
 async function wipeAll() {
+  // a new session means a new person: whatever they were sharing with IT stops
+  if (RMT.cur) await (RMT.cur.state === 'asking' ? remoteAnswer(RMT.cur.id, false, false) : remoteStop(RMT.cur, { state: 'stopped' }));
   await closeBrowser();
   for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.destroy();
   fs.rmSync(BPROFILE, { recursive: true, force: true });
@@ -726,8 +728,10 @@ async function checkIn() {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
         image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
+        features: fs.existsSync(WAYVNC) ? ['remote'] : [],
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
+      if (r.remote) remoteOffer(r.remote);
       if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;
       const ids = new Set(FLEET.messages.map((m) => m.id));
       for (const id of FLEET.seen) if (!ids.has(id)) FLEET.seen.delete(id);
@@ -743,6 +747,104 @@ async function checkIn() {
   setTimeout(checkIn, wait * 1000);
 }
 ipcMain.handle('fleet:state', (e) => (fromShell(e) ? fleetState() : null));
+
+// ---------- remote assist: share this screen with IT through Slate Server ----------
+// wayvnc listens on a Unix socket in this session's private folder (nothing on the network). The
+// shell opens a tunnel out to the server over the same pinned TLS as the check-in and joins the two.
+// A view-only session runs wayvnc with -d, so input from the viewer is ignored here, on the PC.
+const WAYVNC = process.env.SLATE_WAYVNC || '/usr/bin/wayvnc';
+const RMT = { cur: null };
+const rmtSend = () => {
+  const c = RMT.cur;
+  send('remote:state', c ? { active: true, state: c.state, control: c.control, by: c.by } : { active: false });
+};
+function remoteReport(c, state, error) {
+  return pinnedPost(FLEET.srv, '/api/client/remote', { id: c.id, token: c.token, state, error }).catch(() => {});
+}
+function remoteOffer(o) {
+  if (!o || !/^[0-9a-f]{16}$/.test(o.id) || typeof o.token !== 'string' || o.token.length > 80
+      || !['ask', 'now'].includes(o.mode)) return;
+  const c = { id: o.id, token: o.token, mode: o.mode, control: !!o.control, by: String(o.by || 'IT').slice(0, 40) };
+  if (RMT.cur) { if (RMT.cur.id !== c.id) remoteReport(c, 'failed', 'another remote session is already running'); return; }
+  if (!fs.existsSync(WAYVNC)) { remoteReport(c, 'failed', 'wayvnc is not installed on this Slate image'); return; }
+  RMT.cur = c;
+  if (c.mode === 'ask') {
+    c.state = 'asking';
+    c.timer = setTimeout(() => remoteAnswer(c.id, false, true), 60000);
+    send('remote:ask', { id: c.id, control: c.control, by: c.by });
+  } else {
+    remoteShare(c);
+  }
+}
+function remoteAnswer(id, allow, timedOut) {
+  const c = RMT.cur;
+  if (!c || c.id !== id || c.state !== 'asking') return;
+  clearTimeout(c.timer);
+  if (allow) return remoteShare(c);
+  RMT.cur = null;
+  remoteReport(c, timedOut ? 'timeout' : 'denied');
+  send('remote:asked', { id, timedOut: !!timedOut });
+}
+async function remoteStop(c, why) {
+  if (!c || c.stopped) return;
+  c.stopped = true;
+  if (RMT.cur === c) RMT.cur = null;
+  clearTimeout(c.timer);
+  try { c.vnc && c.vnc.kill('SIGTERM'); } catch (_) {}            // the screen stops being sent right away
+  if (why) await remoteReport(c, why.state, why.error);           // tell the server why, then hang up
+  for (const k of ['tunnel', 'local']) { try { c[k] && c[k].destroy(); } catch (_) {} }
+  rmtSend();
+}
+async function remoteShare(c) {
+  c.state = 'connecting'; rmtSend();
+  const sockPath = path.join(RUN, 'vnc.sock'), cfg = path.join(RUN, 'wayvnc.cfg');
+  try { fs.rmSync(sockPath, { force: true }); fs.writeFileSync(cfg, ''); } catch (_) {}
+  c.vnc = spawn(WAYVNC, ['-u', '-r', '-C', cfg, '-S', path.join(RUN, 'wayvnc-ctl.sock'), ...(c.control ? [] : ['-d']), sockPath],
+    { stdio: ['ignore', 'ignore', 'pipe'] });
+  let vncErr = '';
+  c.vnc.stderr.on('data', (d) => { vncErr = (vncErr + d).slice(-300); });
+  c.vnc.on('exit', () => { if (!c.stopped) remoteStop(c, { state: 'failed', error: vncErr.trim() || 'wayvnc stopped' }); });
+  for (let i = 0; i < 50 && !fs.existsSync(sockPath) && !c.stopped; i++) await new Promise((r) => setTimeout(r, 100));
+  if (c.stopped) return;
+  if (!fs.existsSync(sockPath)) return remoteStop(c, { state: 'failed', error: vncErr.trim() || 'wayvnc did not start' });
+  const srv = FLEET.srv;
+  const t = tls.connect({ host: srv.host, port: srv.port, rejectUnauthorized: false });
+  c.tunnel = t;
+  t.on('error', () => remoteStop(c, null));
+  t.on('close', () => remoteStop(c, null));
+  t.once('secureConnect', () => {
+    const fp = String(t.getPeerCertificate().fingerprint256 || '').replace(/:/g, '').toLowerCase();
+    if (fp !== srv.pin) return remoteStop(c, null);
+    t.write(`POST /api/client/tunnel HTTP/1.1\r\nHost: ${srv.host}\r\nX-Slate: 1\r\nX-Remote-Id: ${c.id}\r\n`
+      + `X-Remote-Token: ${c.token}\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: slate-tunnel\r\n\r\n`);
+    let head = Buffer.alloc(0);
+    const onHead = (d) => {
+      head = Buffer.concat([head, d]);
+      const end = head.indexOf('\r\n\r\n');
+      if (end < 0) { if (head.length > 8192) remoteStop(c, null); return; }
+      t.off('data', onHead);
+      if (!/^HTTP\/1\.[01] 101 /.test(head.toString('latin1', 0, 20))) return remoteStop(c, null);
+      const rest = head.subarray(end + 4);
+      const local = net.connect(sockPath);
+      c.local = local;
+      local.on('error', () => remoteStop(c, null));
+      local.on('close', () => { if (!c.stopped) remoteStop(c, { state: 'failed', error: 'the screen sharing stopped' }); });
+      local.once('connect', () => {
+        if (rest.length) local.write(rest);
+        // end:false: when wayvnc goes away the tunnel stays up long enough for remoteStop to say why
+        t.pipe(local); local.pipe(t, { end: false });
+        c.state = 'live'; rmtSend();
+      });
+    };
+    t.on('data', onHead);
+  });
+}
+ipcMain.on('remote:answer', (e, id, allow) => { if (fromShell(e)) remoteAnswer(String(id), !!allow, false); });
+ipcMain.on('remote:stop', (e) => { if (fromShell(e) && RMT.cur) {
+  const c = RMT.cur;
+  if (c.state === 'asking') remoteAnswer(c.id, false, false); else remoteStop(c, { state: 'stopped' });
+} });
+ipcMain.handle('remote:state', (e) => (fromShell(e) && RMT.cur ? { active: true, state: RMT.cur.state, control: RMT.cur.control, by: RMT.cur.by } : { active: false }));
 ipcMain.on('fleet:seen', (e, id) => {
   if (fromShell(e) && FLEET.messages.some((m) => m.id === id)) FLEET.seen.add(String(id));
 });
@@ -772,6 +874,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { try { tl?.kill(); } catch (_) {} });
 app.on('quit', () => {
+  try { RMT.cur && RMT.cur.vnc && RMT.cur.vnc.kill('SIGKILL'); } catch (_) {}
   for (const pid of browserPids()) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} }
   try { fs.rmSync(RUN, { recursive: true, force: true }); } catch (_) {}
 });

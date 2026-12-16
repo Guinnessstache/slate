@@ -66,3 +66,6 @@ ghostscript
 avahi-daemon
 libnss-mdns
 ipp-usb
+
+# Remote assist from Slate Server: shares the screen on a private socket, only when allowed
+wayvnc

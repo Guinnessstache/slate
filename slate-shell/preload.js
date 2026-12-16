@@ -58,6 +58,15 @@ contextBridge.exposeInMainWorld('slate', {
     seen: (id) => ipcRenderer.send('fleet:seen', id),
   },
   onFleet: (f) => on('fleet', f),
+  // remote assist: IT asks to see or control this screen
+  remote: {
+    answer: (id, allow) => ipcRenderer.send('remote:answer', id, allow),
+    stop: () => ipcRenderer.send('remote:stop'),
+    state: () => ipcRenderer.invoke('remote:state'),
+  },
+  onRemoteAsk: (f) => on('remote:ask', f),
+  onRemoteAsked: (f) => on('remote:asked', f),
+  onRemoteState: (f) => on('remote:state', f),
   // info
   metrics: () => ipcRenderer.invoke('metrics'),
   idle: () => ipcRenderer.invoke('idle'),

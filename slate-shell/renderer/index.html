@@ -77,6 +77,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #tray .age{color:#ffb020;font-size:12.5px;font-weight:600}
 #msgT{font-size:12.5px;font-weight:600;color:#93c5fd}#msgT.warning{color:#facc15}#msgT.urgent{color:#fff;background:#dc2626!important;animation:mpulse 1.6s ease-in-out infinite}
 @keyframes mpulse{50%{background:#991b1b}}
+#rmtT{background:#dc2626!important;color:#fff!important;font-size:12.5px;font-weight:600;animation:mpulse 2.4s ease-in-out infinite}
+#rmtT.wait{background:#78350f!important;animation:none}
 #bcast{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:4500;width:min(720px,calc(100vw - 24px));display:grid;gap:8px;pointer-events:none}
 #bcast div{pointer-events:auto;display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:12px;background:#dc2626;color:#fff;box-shadow:0 12px 30px #0008;font-size:15px;white-space:pre-wrap}
 #bcast svg{flex:none;margin-top:1px}
@@ -89,6 +91,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
   <button id="startBtn" aria-label="Start menu" aria-expanded="false"></button>
   <div id="tasks"></div>
   <div id="tray">
+    <button id="rmtT" hidden></button>
     <button id="msgT" aria-label="Messages from IT" hidden></button>
     <button id="ageT" class="age" hidden></button>
     <button id="usbT" aria-label="USB drive" hidden></button>
@@ -442,6 +445,28 @@ function processFleet(){
   S.linkIds=flLinks().map(l=>l.id);
  }
  renderMenu();
+}
+/* remote assist: IT asks to see or control this screen */
+const RM={st:{active:false},askId:null,cd:null};
+function remoteAsk(o){
+ if(!S)return window.slate.remote.answer(o.id,false);
+ RM.askId=o.id;let left=60;
+ const what=o.control?'see this screen and use its mouse and keyboard':'see this screen';
+ ask({title:o.control?'IT wants to control this screen':'IT wants to see this screen',
+  body:`<p><b>${esc(o.by)}</b> at your IT team's Slate Server wants to ${what} to help you.</p><p>They'll see everything on the screen, including the browser. You can stop it at any time with the red button in the taskbar.</p><p class="mut" id="rmCd">If you don't answer, this is cancelled in 60 seconds.</p>`,
+  btns:[{t:"Don't allow",fn:()=>{RM.askId=null;window.slate.remote.answer(o.id,false)}},{t:'Allow',cls:'danger',fn:()=>{RM.askId=null;window.slate.remote.answer(o.id,true)}}]});
+ clearInterval(RM.cd);
+ RM.cd=setInterval(()=>{left--;const e=$('#rmCd');if(e&&RM.askId===o.id)e.textContent=`If you don't answer, this is cancelled in ${left} seconds.`;if(left<=0||RM.askId!==o.id)clearInterval(RM.cd)},1000);
+}
+function remoteState(st){
+ const was=RM.st;RM.st=st;
+ const b=$('#rmtT');b.hidden=!st.active;
+ if(st.active){
+  b.className=st.state==='live'?'':'wait';
+  b.innerHTML=st.state==='live'?`${ic('msg',15)}<span>IT is ${st.control?'controlling':'viewing'} this screen · Stop</span>`:`<span>Connecting to IT…</span>`;
+  b.title='Stop sharing this screen with IT';
+  if(st.state==='live'&&was.state!=='live')toast(`${st.by} from IT is now ${st.control?'controlling':'viewing'} this screen. Click the red button in the taskbar to stop.`,8000);
+ }else if(was.active)toast('Screen sharing with IT has ended',5000);
 }
 function showMessages(){
  const msgs=flMsgs();
@@ -953,6 +978,7 @@ $('#wifiT').onclick=()=>openApp('settings','net');
 $('#usbT').onclick=()=>openApp('files','USB');
 $('#ageT').onclick=()=>openApp('settings','about');
 $('#msgT').onclick=()=>showMessages();
+$('#rmtT').onclick=()=>window.slate.remote.stop();
 $('#volT').onclick=async()=>{const p=$('#volPop');if(!p.hidden){p.hidden=true;return}raise();await refreshAudio();drawVolPop();p.hidden=false};
 document.addEventListener('pointerdown',e=>{const p=$('#volPop');if(!p.hidden&&!e.target.closest('#volPop,#volT'))p.hidden=true});
 $('#clock').onclick=()=>toast(new Date().toLocaleString([],{dateStyle:'full',timeStyle:'short'}));
@@ -975,7 +1001,10 @@ if(NATIVE){
  sl.onDownloads(list=>{if(S)syncDownloads(list)});
  sl.onToast(m=>{if(S)toast(m)});
  sl.onUsb(onUsbState);sl.usb.state().then(onUsbState);
- sl.onFleet(st=>{FL.st=st;processFleet()});sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
+ sl.onFleet(st=>{FL.st=st;processFleet()});
+ sl.onRemoteAsk(remoteAsk);
+ sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});
+ sl.onRemoteState(remoteState);sl.fleet.state().then(st=>{if(st&&st.enabled){FL.st=st;processFleet()}});
  sl.onPowerKey(()=>{if(S&&!S.busy&&$('#modal').hidden)power('shutdown')});
  sl.onMenuKey(()=>{if(S&&!S.busy)$('#menu').hidden?openMenu():closeMenu()});
  sl.windows.list().then(r=>{for(const x of r.list)XW.set(x.id,x);XFRONT=r.front;if(S)renderTasks()});
