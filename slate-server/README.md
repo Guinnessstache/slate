@@ -203,6 +203,15 @@ The **Signage** page turns Slate PCs into signs. A **group** is a set of PCs tha
 - **Screens-on hours**: outside them the display is switched off (DPMS, via `wlopm`) and comes back
   on at the start of the next window.
 
+**YouTube**: **+ YouTube** takes a normal YouTube link; the server keeps its video ID, and the sign
+plays it in YouTube's embed player (`youtube-nocookie.com/embed/…`), full-screen with no controls,
+muted unless *Sound* is ticked. YouTube refuses embeds that don't say which site they're on (an HTTP
+`Referer`; otherwise "Error 153"), so the sign sends `https://guinnessstache.github.io/` on those
+requests. A lone video loops; in a playlist, 0 seconds plays it to its end (the sign watches the
+player's video element), and a video that shows YouTube's error is skipped after 10 seconds. YouTube
+may show ads, as it does to any viewer; for your own videos, uploading the MP4 avoids that and keeps
+playing without internet. Check YouTube's terms for public display.
+
 **Slide decks**: upload a PowerPoint (.pptx, .ppsx, .ppt), OpenDocument (.odp) or PDF and the server
 converts it in the background: LibreOffice (headless, its own throwaway profile, macros never run)
 makes a PDF, and `pdftoppm` draws each page at 1920 pixels wide, up to 300 slides. In a playlist,

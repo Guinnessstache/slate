@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -647,6 +647,28 @@ def sniff_media(head):
     return None
 
 
+def youtube_id(url):
+    """The 11-character video ID from any usual YouTube link, or None."""
+    try:
+        u = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
+    except ValueError:
+        return None
+    host = (u.hostname or "").lower()
+    if host.startswith("www.") or host.startswith("m."):
+        host = host.split(".", 1)[1]
+    vid = None
+    if host == "youtu.be":
+        vid = u.path.strip("/").split("/")[0]
+    elif host in ("youtube.com", "youtube-nocookie.com", "music.youtube.com"):
+        q = urllib.parse.parse_qs(u.query)
+        if u.path == "/watch":
+            vid = (q.get("v") or [""])[0]
+        else:
+            m = re.match(r"/(?:embed|shorts|live|v)/([^/?#]+)", u.path)
+            vid = m and m.group(1)
+    return vid if vid and re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
+
+
 def sniff_deck(head, name):
     """A slide deck from its first bytes, with the name's extension to tell apart zip-based formats."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
@@ -768,6 +790,12 @@ def clean_group(g, media, existing_ids):
                 if not re.fullmatch(r"https?://[^\s<>\"]{1,2000}", url):
                     raise ValueError(f"“{url[:60]}” isn't a web address (it should start with https://)")
                 items.append({"t": "page", "url": url, "secs": max(5, min(secs or 60, 86400))})
+            elif t == "youtube":
+                url = str(it.get("url") or "").strip()
+                vid = youtube_id(url)
+                if not vid:
+                    raise ValueError(f"“{url[:60]}” isn't a YouTube video link (like https://www.youtube.com/watch?v=…)")
+                items.append({"t": "youtube", "url": url, "id": vid, "secs": max(0, min(secs, 86400)), "sound": bool(it.get("sound"))})
             elif t in ("image", "video", "slides"):
                 m = str(it.get("media") or "")
                 if m not in media or media[m]["type"] != t:
@@ -828,7 +856,7 @@ def sign_resolve(g, media, tz):
     pl = next((p for p in g["playlists"] if p["id"] == pid), g["playlists"][0])
     items = []
     for it in pl["items"]:
-        if it["t"] == "page":
+        if it["t"] in ("page", "youtube"):
             items.append(it)
         elif it.get("media") in media:
             m = media[it["media"]]

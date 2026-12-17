@@ -1021,6 +1021,8 @@ function signWindow() {
   const ses = session.fromPartition('slate-signage');            // in memory: nothing survives
   ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'fullscreen'));
   ses.removeAllListeners('will-download');
+  // YouTube's player must be told which site it's on (see signYouTube); set it on those requests only
+  ses.webRequest.onBeforeSendHeaders({ urls: [`${YT_BASE}/embed/*`] }, (d, cb) => cb({ requestHeaders: { ...d.requestHeaders, Referer: YT_REFERRER } }));
   ses.on('will-download', (e) => e.preventDefault());
   const w = new BrowserWindow({
     fullscreen: true, frame: false, show: true, backgroundColor: '#000000', alwaysOnTop: true, skipTaskbar: true, title: 'Slate signage',
@@ -1046,10 +1048,36 @@ function signShow() {
   if (!SIGN.list.length) return w.loadURL(signPage({ t: 'note', msg: SIGN.status || 'Nothing to show yet', name: SIGN.cfg ? SIGN.cfg.name : '' }));
   const it = SIGN.list[SIGN.idx % SIGN.list.length], many = SIGN.list.length > 1;
   if (it.t === 'page') w.loadURL(it.url).catch(() => {});
+  else if (it.t === 'youtube') return signYouTube(w, it, many);
   else w.loadURL(signPage({ t: it.t, src: pathToFileURL(it.file).href, fit: it.fit, sound: it.sound ? 1 : 0, loop: many ? 0 : 1, tr: it.tr }));
   if (!many) return;                                    // one item stays on screen (a lone video loops)
   const secs = it.t === 'video' && !it.secs ? 6 * 3600 : it.secs;   // 0: the video's end moves on
   SIGN.timer = setTimeout(signNext, Math.max(3, secs) * 1000);
+}
+// YouTube: its own embed player, full screen. YouTube only plays embeds that say which site they're on
+// (an HTTP Referer; without one it shows "Error 153"), so the sign names Slate's website. A lone video
+// loops; in a playlist it plays to its end (0 s) or for its time, and a video YouTube won't play
+// (removed, private, embedding turned off) is skipped after 10 s.
+const YT_BASE = process.env.SLATE_YT_BASE || 'https://www.youtube-nocookie.com';
+const YT_REFERRER = 'https://guinnessstache.github.io/';
+function signYouTube(w, it, many) {
+  const q = new URLSearchParams({ autoplay: '1', mute: it.sound ? '0' : '1', controls: '0', rel: '0', playsinline: '1',
+    iv_load_policy: '3', disablekb: '1', fs: '0', ...(many ? {} : { loop: '1', playlist: it.id }) });
+  w.loadURL(`${YT_BASE}/embed/${it.id}?${q}`, { httpReferrer: YT_REFERRER }).catch(() => {});
+  if (!many) return;
+  const started = Date.now(), token = SIGN.token, idx = SIGN.idx;
+  const check = async () => {
+    if (SIGN.token !== token || SIGN.idx !== idx || !SIGN.win || SIGN.win.isDestroyed()) return;
+    let st = null;
+    try {
+      st = await SIGN.win.webContents.executeJavaScript(`(() => { const v = document.querySelector('video');
+        return { ended: !!(v && v.ended), playing: !!(v && v.currentTime > 0), error: !!document.querySelector('.ytp-error, .ytp-error-content') }; })()`, true);
+    } catch (_) {}
+    const secs = (Date.now() - started) / 1000;
+    if ((it.secs && secs >= it.secs) || (st && st.ended) || (st && st.error && secs > 10) || (!it.secs && !(st && st.playing) && secs > 45)) return signNext();
+    SIGN.timer = setTimeout(check, 1000);
+  };
+  SIGN.timer = setTimeout(check, 1500);
 }
 function signNext() { SIGN.idx = (SIGN.idx + 1) % Math.max(1, SIGN.list.length); signShow(); }
 async function signLoad(pl) {
@@ -1060,6 +1088,7 @@ async function signLoad(pl) {
   let failed = 0;
   for (const raw of pl.items.slice(0, 200)) {
     if (raw.t === 'page' && /^https?:\/\//.test(String(raw.url))) { items.push({ t: 'page', url: String(raw.url), secs: +raw.secs || 60 }); continue; }
+    if (raw.t === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(String(raw.id))) { items.push({ t: 'youtube', id: String(raw.id), secs: +raw.secs || 0, sound: !!raw.sound }); continue; }
     if (!['image', 'video'].includes(raw.t) || !/^[0-9a-f]{64}$/.test(raw.media) || !/^(jpg|png|gif|webp|mp4|webm)$/.test(raw.ext)) continue;
     const file = path.join(SIGN_CACHE, `${raw.media}.${raw.ext}`);
     need.add(path.basename(file));

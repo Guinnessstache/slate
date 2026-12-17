@@ -2,6 +2,14 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.12.0
+- **YouTube in signage.** **+ YouTube** in a playlist takes any normal YouTube link (watch, youtu.be,
+  Shorts, live) and plays the video full-screen in YouTube's own embed player, muted or with sound. On
+  its own it loops; in a playlist it plays to its end (0 seconds) or for its time. A video YouTube won't
+  play (removed, private, embedding turned off) is skipped after 10 seconds. The sign identifies itself
+  to YouTube as Slate's website, which YouTube requires of embeds (without it: "Error 153"). Needs Slate
+  v0.12.0; older signs skip YouTube items.
+
 ## 0.11.1
 - A remote session no longer ends when you make that PC a sign; you can watch the sign take over.
 - When a PC ends a remote session on its own, the Activity page says why (IT restarted it, the person
