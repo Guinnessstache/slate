@@ -86,7 +86,7 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 .bub.system{align-self:center;background:none;color:var(--mut);font-size:13px;text-align:center}
 .compose{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}.compose textarea{min-height:44px;height:44px;flex:1}
 #tabs .cnt{background:var(--acc);color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:5px}
-#rDlg,#viewer{position:fixed;inset:0;z-index:50;background:#000b;display:grid;place-items:center;padding:16px}
+#rDlg,#auDlg,#viewer{position:fixed;inset:0;z-index:50;background:#000b;display:grid;place-items:center;padding:16px}
 #rDlg .box{width:min(520px,100%);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:22px}
 #rDlg h2{margin:0 0 6px}
 .opt{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:12px;margin:10px 0;cursor:pointer;font-weight:400}
@@ -377,6 +377,14 @@ body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
 </div>
 
 <div id="toast" role="status" hidden></div>
+<div id="auDlg" hidden><form class="box" id="fAudio">
+  <h2 id="auTitle">Sound</h2>
+  <p class="mut" style="margin:0">Slate switches to this output when the PC starts, whenever the output appears (a TV switched on later), and when you change it here. A person at the PC can still change the sound for their session.</p>
+  <label>Sound output<select name="sink"></select></label>
+  <label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="setvol" style="width:auto"> Also set the volume</label>
+  <label id="auVolRow">Volume <small id="auVolTxt"></small><input type="range" name="vol" min="0" max="100" step="5"></label>
+  <div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" id="auCancel">Cancel</button><button class="pri">Save</button></div>
+</form></div>
 <div id="rDlg" hidden><form class="box" id="fRemote">
   <h2 id="rTitle"></h2><p class="mut" style="margin:0 0 4px" id="rSub"></p>
   <label class="opt"><input type="radio" name="mode" value="ask" checked><span><b>Ask the person first</b>A box on the PC asks them to allow it. Nothing is shared unless they click Allow. If nobody answers within a minute, it's cancelled.</span></label>
@@ -487,7 +495,7 @@ async function loadPcs(){
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
       <td>${c.ram_mb?(c.mem_used_mb?`<span class="${c.online&&c.mem_used_mb/c.ram_mb>.85?'err':''}" title="In use now, of the PC's total">${(c.mem_used_mb/1024).toFixed(1)} / ${(c.ram_mb/1024).toFixed(1)} GB</span>`:(c.ram_mb/1024).toFixed(1)+' GB'):'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
-      <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}${c.online?(c.restarting?'<span class="badge warn" title="The person has a minute to save files first">Restarting…</span>':(c.features||[]).includes('restart')?`<button data-restart="${esc(c.mac)}" data-host="${esc(c.hostname)}">Restart</button>`:''):''}</td></tr>`).join('')
+      <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}${c.audio&&c.audio.sinks&&c.audio.sinks.length?`<button data-audio="${esc(c.mac)}" title="${c.audio_pref&&c.audio_pref.sink?'Set from here':'The PC chooses'}">Sound${c.audio_pref?' •':''}</button>`:''}${c.online?(c.restarting?'<span class="badge warn" title="The person has a minute to save files first">Restarting…</span>':(c.features||[]).includes('restart')?`<button data-restart="${esc(c.mac)}" data-host="${esc(c.hostname)}">Restart</button>`:''):''}</td></tr>`).join('')
       :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
     showCrash();
   }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
@@ -524,6 +532,7 @@ document.addEventListener('click',async e=>{
     else if((v=g('unlink'))){await api('links/remove',{id:v});toast('Link removed');loadMsgs()}
     else if((v=g('forget'))){await api('clients/forget',{id:v});loadPcs()}
     else if((v=g('chat'))){CH.sel=v;CH.n=0;$('#tabs [data-t=chat]').click()}
+    else if((v=g('audio'))){openAudio(v)}
     else if((v=g('crash'))){CRASH_OPEN=CRASH_OPEN===v?null:v;showCrash()}
     else if((v=g('restart'))){const h=e.target.closest('button').dataset.host||v;
       if(!confirm(`Restart ${h}? The person using it gets a one-minute warning, then the session is erased and the PC restarts.`))return;
@@ -636,7 +645,19 @@ $('#vEnd').onclick=async()=>{if(!RS)return;
   else{$('#viewer').hidden=true;$('#vEnd').textContent='End session';RS=null}};
 
 
-let PCS_LAST=[],CRASH_OPEN=null;
+let PCS_LAST=[],CRASH_OPEN=null,AU=null;
+function openAudio(mac){const c=PCS_LAST.find(x=>x.mac===mac);if(!c||!c.audio)return;AU=c;const f=$('#fAudio'),a=c.audio,p=c.audio_pref||{};
+  $('#auTitle').textContent=`Sound on ${c.hostname||c.mac}`;
+  const names=a.sinks.map(x=>x.name),missing=p.sink&&!names.includes(p.sink);
+  f.sink.innerHTML='<option value="">Let the PC choose (no setting)</option>'+a.sinks.map(x=>`<option value="${esc(x.name)}">${esc(x.desc)}${x.name===a.default?' (in use now)':''}</option>`).join('')
+    +(missing?`<option value="${esc(p.sink)}">${esc(p.sink)} (not connected now)</option>`:'');
+  f.sink.value=p.sink||'';f.setvol.checked=p.volume!=null;f.vol.value=Math.round(100*(p.volume!=null?p.volume:(a.volume??0.5)));volUi();$('#auDlg').hidden=false;f.sink.focus()}
+function volUi(){const f=$('#fAudio');$('#auVolRow').hidden=!f.setvol.checked;$('#auVolTxt').textContent=f.vol.value+'%'}
+$('#fAudio').setvol.onchange=volUi;$('#fAudio').vol.oninput=volUi;
+$('#auCancel').onclick=()=>{$('#auDlg').hidden=true};
+$('#fAudio').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{await api('clients/audio',{id:AU.mac,sink:f.sink.value||null,volume:f.setvol.checked?+f.vol.value:null});$('#auDlg').hidden=true;
+    toast(`Saved. ${AU.hostname||'The PC'} switches within 15 seconds${AU.online?'':' of coming online'}.`);loadPcs()}catch(err){toast(err.message)}};
 function showCrash(){for(const r of document.querySelectorAll('#fList .crashrow'))r.remove();if(!CRASH_OPEN)return;
   const c=PCS_LAST.find(x=>x.mac===CRASH_OPEN),b=document.querySelector(`#fList [data-crash="${CSS.escape(CRASH_OPEN)}"]`);if(!c||!c.crash||!b)return;
   const k=c.crash,tr=b.closest('tr'),row=document.createElement('tr');row.className='crashrow';

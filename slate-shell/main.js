@@ -349,7 +349,7 @@ ipcMain.handle('net:disconnect', async (e, device) => {
 });
 
 /* ---------- sound: PipeWire through wpctl / pw-dump (Slate image only) ---------- */
-const WPCTL = '/usr/bin/wpctl', PWDUMP = '/usr/bin/pw-dump';
+const WPCTL = process.env.SLATE_WPCTL || '/usr/bin/wpctl', PWDUMP = process.env.SLATE_PWDUMP || '/usr/bin/pw-dump';
 const hasPW = () => process.platform === 'linux' && fs.existsSync(WPCTL) && fs.existsSync(PWDUMP);
 function run(cmd, args, timeout = 15000) {
   return new Promise((resolve) => execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) =>
@@ -390,6 +390,31 @@ ipcMain.handle('audio:set', async (e, kind, change) => {
   if (typeof change.muted === 'boolean') await run(WPCTL, ['set-mute', target, change.muted ? '1' : '0']);
   return true;
 });
+
+// Sound set from Slate Server: the PC reports its outputs with each check-in, and IT can choose one
+// (and a volume) per PC. Slate applies that choice when it starts, when the chosen output appears
+// (a TV switched on after the PC) and when IT changes it, but not in between, so a person at the
+// PC can still change the sound for their session.
+const AUDIO = { applied: null, seen: new Set(), last: null };
+async function audioReport() {
+  if (!hasPW()) return null;
+  const [dump, out] = await Promise.all([run(PWDUMP, [], 8000), run(WPCTL, ['get-volume', '@DEFAULT_AUDIO_SINK@'], 5000)]);
+  const d = parsePwDump(dump.out);
+  AUDIO.last = d;
+  return { sinks: d.sinks.slice(0, 20).map((x) => ({ name: x.name, desc: x.desc })), default: d.defaults.sink || null, volume: parseVolume(out.out).volume };
+}
+async function audioApply(pref) {
+  if (!hasPW() || !AUDIO.last) return;
+  const want = pref && typeof pref === 'object' ? { sink: typeof pref.sink === 'string' ? pref.sink : null, volume: Number.isFinite(pref.volume) ? pref.volume : null } : { sink: null, volume: null };
+  const key = JSON.stringify(want), names = new Set(AUDIO.last.sinks.map((x) => x.name));
+  const appeared = want.sink && names.has(want.sink) && !AUDIO.seen.has(want.sink);
+  AUDIO.seen = names;
+  if (key === AUDIO.applied && !appeared) return;                 // nothing new: leave the person's choice alone
+  const sink = want.sink && AUDIO.last.sinks.find((x) => x.name === want.sink);
+  if (sink && AUDIO.last.defaults.sink !== sink.name) await run(WPCTL, ['set-default', String(sink.id)]);
+  if (want.volume !== null && (key !== AUDIO.applied || appeared)) await run(WPCTL, ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', String(Math.max(0, Math.min(1, want.volume)).toFixed(2))]);
+  if (!want.sink || sink) AUDIO.applied = key;                    // a chosen output not plugged in yet: try again when it appears
+}
 
 /* ---------- display: resolution and size (scale) through wlr-randr ---------- */
 // labwc applies the change to everything at once: the desktop and the Chromium windows. A change is
@@ -1139,7 +1164,7 @@ async function checkIn(once) {
     try {
       const r = await pinnedPost(FLEET.srv, '/api/client/checkin', {
         id: mac, hostname: !host || host === 'slate' ? `slate-${mac.replace(/:/g, '').slice(-6)}` : host,
-        image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576), mem_used_mb: memUsedMb(),
+        image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576), mem_used_mb: memUsedMb(), audio: await audioReport().catch(() => null),
         ...(LAST_EXIT && !FLEET.exitSent ? { lastExit: LAST_EXIT } : {}),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
         features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy', 'signage'], session: FLEET.session,
@@ -1148,6 +1173,7 @@ async function checkIn(once) {
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
       if (r.remote) remoteOffer(r.remote);
       FLEET.exitSent = true;
+      audioApply(r.audio).catch(() => {});
       if (r.restart) restartFromServer(r.restart);
       signApply(r.sign && typeof r.sign === 'object' ? r.sign : null);
       if (r.chat && r.chat.last > CHAT.n) chatKick();

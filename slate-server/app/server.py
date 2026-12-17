@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -408,6 +408,7 @@ def client_payload(s, mac=None):
     return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),
             **({"restart": {"id": rs["id"], "by": rs["by"], "delay": RESTART_DELAY}} if rs else {}),
             **({"sign": sg} if (sg := sign_for(s, mac) if mac else None) else {}),
+            **({"audio": ap} if (ap := (clients.get(mac) or {}).get("audio_pref") if mac else None) else {}),
             "policy": session_policy(s), "interval": CHECKIN_SECS, "now": time.time(),
             "messages": [{k: m[k] for k in ("id", "text", "level", "created", "expires")} for m in active_messages(s)],
             "links": [{k: l[k] for k in ("id", "title", "url")} for l in s.get("links", [])]}
@@ -439,6 +440,13 @@ def record_checkin(ip, b):
                  features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else [])
                            if f in ("remote", "chat", "restart", "policy", "signage")])
         c["mem_used_mb"] = num(b.get("mem_used_mb"), 10 ** 7)
+        au = b.get("audio") if isinstance(b.get("audio"), dict) else None
+        if au is not None:                              # the PC's sound outputs, for the Sound dialog
+            sinks = [{"name": clean(x.get("name"), 200), "desc": clean(x.get("desc"), 120)}
+                     for x in (au.get("sinks") if isinstance(au.get("sinks"), list) else [])[:20] if isinstance(x, dict) and x.get("name")]
+            vol = au.get("volume")
+            c["audio"] = {"sinks": sinks, "default": clean(au.get("default"), 200) or None,
+                          "volume": round(float(vol), 2) if isinstance(vol, (int, float)) and 0 <= vol <= 1.5 else None}
         le = b.get("lastExit") if isinstance(b.get("lastExit"), dict) else None
         if le:
             crash = {"at": num(le.get("at"), 10 ** 10) or now, "rc": int(num(le.get("rc"), 1000)), "oom": int(num(le.get("oom"), 10 ** 6)),
@@ -480,7 +488,7 @@ def record_checkin(ip, b):
 # Known PCs are saved, so the list (and Wake-on-LAN) survives a server restart. Only what's needed to
 # recognise and wake a PC is kept; messages "seen" and uptime live in memory.
 PCS_FILE = DATA / "pcs.json"
-PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features", "sign", "crash")
+PC_KEEP = ("mac", "hostname", "model", "ip", "image", "first", "last", "features", "sign", "crash", "audio_pref")
 pcs_dirty = threading.Event()
 RESTORING = threading.Event()                          # set once a restore has written its files
 
@@ -1664,6 +1672,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json({"error": "No such PC"}, 400)
                 audit(user, ip, (f"Made {', '.join(names[:10])} a sign in {groups[gid]}" if gid else
                                  f"Made {', '.join(names[:10])} an ordinary PC again (no signage)"))
+                return self.send_json({"ok": True})
+            if method == "POST" and path == "/api/clients/audio":
+                b = self.body_json()
+                mac = clean(b.get("id"), 17).lower()
+                sink = b.get("sink") or None
+                vol = b.get("volume")
+                if sink is not None and (not isinstance(sink, str) or len(sink) > 200):
+                    return self.send_json({"error": "Unknown output"}, 400)
+                if vol is not None and not (isinstance(vol, (int, float)) and 0 <= vol <= 100):
+                    return self.send_json({"error": "Volume is 0 to 100"}, 400)
+                with lock:
+                    c = clients.get(mac)
+                    if not c:
+                        return self.send_json({"error": "No such PC"}, 400)
+                    c["audio_pref"] = {"sink": sink, "volume": None if vol is None else round(vol / 100, 2)} if (sink or vol is not None) else None
+                    desc = next((x["desc"] for x in (c.get("audio") or {}).get("sinks", []) if x["name"] == sink), sink)
+                    host = c.get("hostname") or mac
+                    pcs_dirty.set()
+                audit(user, ip, f"Sound on {host}: " + (("output " + desc if sink else "any output")
+                      + ("" if vol is None else f", volume {int(vol)}%") if (sink or vol is not None) else "back to the PC's own choice"))
                 return self.send_json({"ok": True})
             if method == "POST" and path == "/api/clients/restart":
                 b = self.body_json()

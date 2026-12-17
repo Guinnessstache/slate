@@ -2,6 +2,12 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.13.0
+- **Sound output per PC.** PCs report their sound outputs with each check-in; **Sound** on the PCs page
+  picks one (and, if you like, a volume) for that PC. Slate switches to it when the PC starts, when that
+  output appears (a TV or monitor switched on after the PC) and when you change it, and otherwise leaves
+  a person's own choice alone. Handy for signs, which nobody can adjust. Needs Slate v0.13.0.
+
 ## 0.12.0
 - **YouTube in signage.** **+ YouTube** in a playlist takes any normal YouTube link (watch, youtu.be,
   Shorts, live) and plays the video full-screen in YouTube's own embed player, muted or with sound. On

@@ -247,6 +247,16 @@ so the person can copy files to USB first; then the session is erased and the PC
 confirms it got the request, so it isn't restarted again when it comes back. Both need Slate v0.9.0
 or newer on the PC; every change and restart is on the Activity page.
 
+## Sound output per PC
+
+Each check-in includes the PC's sound outputs (PipeWire sinks: their stable names and descriptions)
+and which one is in use. **Sound** on the PCs page sets an output and optionally a volume for that PC;
+the choice is kept with the PC (and in backups) and sent back with its check-ins. Slate applies it at
+startup, when that output appears (HDMI audio only exists while the TV or monitor is on), and when
+you change it, but not in between, so the person at the PC can still change the sound. An output
+that isn't connected now stays chosen and is used as soon as it appears. *Let the PC choose* removes
+the setting.
+
 ## Chat with IT
 
 On Slate PCs that booted from this server (Slate v0.7.0 or newer), **Chat with IT** is in the Start
