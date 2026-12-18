@@ -1,0 +1,9 @@
+[Unit]
+Description=Slate Server: restart this computer (asked for in the dashboard)
+
+[Service]
+# Root, because restarting the computer needs it. The request file goes first, so a restart
+# can never ask for another one when the server comes back up.
+Type=oneshot
+ExecStartPre=/bin/rm -f /var/lib/slate-server/power/reboot
+ExecStart=/bin/systemctl --no-block reboot

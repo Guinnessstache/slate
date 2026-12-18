@@ -1,0 +1,9 @@
+[Unit]
+Description=Slate Server: watch for a restart request from the dashboard
+
+[Path]
+PathExists=/var/lib/slate-server/power/reboot
+Unit=slate-server-reboot.service
+
+[Install]
+WantedBy=multi-user.target

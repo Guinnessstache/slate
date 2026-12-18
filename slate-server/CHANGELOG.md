@@ -2,12 +2,17 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
-## 0.14.1
-- **Fixed: the old address stayed after switching from DHCP to a fixed address.** The DHCP client
-  wasn't stopped, so it kept renewing the old lease and the server answered on both addresses. Changes
-  now take the port down using the settings it was actually running, and stop any DHCP client left on
-  it. A server already showing two addresses drops the old one at its next restart (or run
-  `sudo dhcpcd --release eno1`, with your port's name).
+## 0.14.2
+- **Restart the server from the dashboard.** Settings > **Restart the server**. The page waits and
+  reloads when the server is back. Slate PCs that are running carry on (their system is in memory);
+  PCs can't network-boot during the minute it's down. Refused while an update is installing. Done by
+  a small root unit (`slate-server-reboot.path`), the same way updates are.
+- **Fixed: switching from DHCP to a fixed address left the old address on too.** The DHCP client
+  wasn't stopped, so it kept renewing the old lease. Changes now take the port down using the
+  settings it was actually running, and stop any DHCP client left on it.
+- **Fixed: DNS could be lost after that switch.** A DHCP client that stops puts back the resolv.conf
+  it found, so DNS is now written after the port restarts. A fixed address with no DNS servers given
+  uses the gateway.
 
 ## 0.14.0
 - **Set the server's own address.** Settings > **This server's network address** gives the server a

@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.14.1"
+VERSION = "0.14.2"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -539,6 +539,7 @@ def exit_reason(c):
 # netapply.py (root, via slate-server-net.path) checks it, applies it, and waits for NET_DIR/confirm,
 # which is written only when someone signs in at the new address and clicks Keep. Otherwise it goes back.
 NET_DIR = DATA / "net"
+POWER_DIR = DATA / "power"                  # slate-server-reboot.path watches for a file here
 IFACES_FILE = Path(os.environ.get("SLATE_NET_INTERFACES", "/etc/network/interfaces"))
 
 
@@ -1983,6 +1984,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(update_status())
             if method == "GET" and path == "/api/update/log":
                 return self.send_json({"lines": update_log()})
+            if method == "POST" and path == "/api/server/restart":
+                if ((update_status().get("status") or {}).get("state")) == "running" or (UPDATE_DIR / "request").exists():
+                    return self.send_json({"error": "An update is being installed. Restart once it's done."}, 409)
+                try:
+                    POWER_DIR.mkdir(exist_ok=True)
+                    tmp = POWER_DIR / "reboot.tmp"
+                    tmp.write_text(f"{user} {int(time.time())}\n")
+                    tmp.replace(POWER_DIR / "reboot")
+                except OSError as e:
+                    return self.send_json({"error": f"Can't ask for a restart: {e}"}, 500)
+                audit(user, ip, "Restarted the server")
+                return self.send_json({"ok": True})
             if method == "POST" and path == "/api/update":
                 tag = str(self.body_json().get("tag", ""))
                 try:

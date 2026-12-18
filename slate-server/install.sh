@@ -48,6 +48,7 @@ usermod -aG systemd-journal slate-server
 # The dashboard asks for updates by writing a file here; slate-server-update.service (root) does them
 install -d -o slate-server -g slate-server -m 700 "$DATA/update"
 install -d -o slate-server -g slate-server -m 700 "$DATA/net"     # network address changes (netapply.py)
+install -d -o slate-server -g slate-server -m 700 "$DATA/power"   # restart requests (slate-server-reboot)
 
 echo "==> Update settings"
 mkdir -p /etc/slate-server
@@ -93,20 +94,21 @@ install -m 644 "$HERE/systemd/slate-dnsmasq.service" "$HERE/systemd/slate-dnsmas
   "$HERE/systemd/slate-dnsmasq-restart.service" \
   "$HERE/systemd/slate-server-update.service" "$HERE/systemd/slate-server-update.path" \
   "$HERE/systemd/slate-server-net.service" "$HERE/systemd/slate-server-net.path" \
-  "$HERE/systemd/slate-server-net-boot.service" /etc/systemd/system/
+  "$HERE/systemd/slate-server-net-boot.service" \
+  "$HERE/systemd/slate-server-reboot.service" "$HERE/systemd/slate-server-reboot.path" /etc/systemd/system/
 if [ "$INSTALLER" = 1 ]; then
   # Inside the Debian installer: enable for first boot, don't start anything in the chroot
   install -m 644 "$HERE/systemd/slate-server-firstboot.service" /etc/systemd/system/
   systemctl enable slate-server-firstboot.service slate-server.service slate-dnsmasq.service slate-dnsmasq.path \
-    slate-server-update.path slate-server-net.path slate-server-net-boot.service >/dev/null
+    slate-server-update.path slate-server-net.path slate-server-net-boot.service slate-server-reboot.path >/dev/null
   echo "Slate Server will start on first boot."
   exit 0
 fi
 systemctl daemon-reload
 systemctl enable slate-server.service slate-dnsmasq.service slate-dnsmasq.path slate-server-update.path slate-server-net.path \
-  slate-server-net-boot.service >/dev/null
+  slate-server-net-boot.service slate-server-reboot.path >/dev/null
 systemctl restart slate-server.service
-systemctl start slate-server-update.path slate-server-net.path
+systemctl start slate-server-update.path slate-server-net.path slate-server-reboot.path
 systemctl restart slate-dnsmasq.path slate-dnsmasq.service
 
 # Give it a moment to create the certificate and first password, then show what it printed

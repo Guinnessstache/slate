@@ -69,7 +69,7 @@ def check(req):
     if gw not in net.network or gw == net.ip:
         raise ValueError(f"the gateway {gw} isn't on {net.network}")
     return {"iface": iface, "mode": "static", "address": str(net.ip), "prefix": net.network.prefixlen,
-            "gateway": str(gw), "dns": [str(d) for d in dns]}
+            "gateway": str(gw), "dns": [str(d) for d in dns] or [str(gw)]}
 
 
 def stanza(n):
@@ -102,6 +102,17 @@ def rewrite(text, n):
             out.append(f"\nallow-hotplug {n['iface']}\n")
         out.append("\n# Set from the Slate Server dashboard\n" + stanza(n))
     return "".join(out)
+
+
+def stanza_text(text, iface):
+    """The lines of `iface`'s own stanza in an interfaces file."""
+    out, on = [], False
+    for line in text.splitlines():
+        if STANZA_START.match(line):
+            on = bool(re.match(rf"iface\s+{re.escape(iface)}\s", line))
+        if on:
+            out.append(line)
+    return "\n".join(out)
 
 
 def stop_dhcp(iface):
@@ -187,9 +198,11 @@ def main():
         (NET / "resolv.bak").write_text(old_resolv)
     status(id=rid, state="applying", new=new, message="Applying the new network settings…")
     IFACES.write_text(rewrite(old_ifaces, new))
-    if new["mode"] == "static" and new["dns"] and old_resolv is not None:
-        RESOLV.write_text("# Set from the Slate Server dashboard\n" + "".join(f"nameserver {d}\n" for d in new["dns"]))
     ok = restart(new["iface"], old_ifaces)
+    # DNS after the restart: stopping a DHCP client makes it put back the resolv.conf it found, which
+    # would undo anything written before. (For DHCP, the client that ifup started writes it.)
+    if new["mode"] == "static" and old_resolv is not None:
+        RESOLV.write_text("# Set from the Slate Server dashboard\n" + "".join(f"nameserver {d}\n" for d in new["dns"]))
 
     deadline = time.time() + WAIT
     status(id=rid, state="waiting", new=new, deadline=deadline, applied=ok,
@@ -209,9 +222,9 @@ def main():
     # not confirmed (or "Go back"): the old settings return
     tried = IFACES.read_text()
     IFACES.write_text(old_ifaces)
-    if old_resolv is not None:
-        RESOLV.write_text(old_resolv)
     restart(new["iface"], tried)
+    if old_resolv is not None and "inet dhcp" not in stanza_text(old_ifaces, new["iface"]):
+        RESOLV.write_text(old_resolv)          # back to a fixed address: its DNS too
     status(id=rid, state="reverted", new=new,
            message="Went back to the previous network settings" + (" as asked." if answer == f"{rid} revert" else
                                                                   ": nobody confirmed the new address in time."))

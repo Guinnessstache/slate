@@ -318,7 +318,7 @@ Because a wrong address would lock you out, a change has to be confirmed from th
 3. **Keep**, within 5 minutes. **Keep** only works from the new address, so it proves the address
    works. If nobody confirms in time, if you click **Go back now**, or if the server restarts or loses
    power before you confirm (`slate-server-net-boot.service` checks at startup, before the network
-   comes up), the old settings come back.
+   comes up), the old settings come back. A fixed address with no DNS servers given uses the gateway for DNS.
 
 Once kept, network boot follows the new address straight away. PCs already running keep looking for
 the old address until they restart, because they were started with it. Pick an address outside your
@@ -327,6 +327,15 @@ DHCP server's pool, or reserve it there. Every change and how it ended is on the
 This works on servers set up with Debian's `/etc/network/interfaces` (ifupdown), which is what the
 Slate Server ISO and a standard Debian install use. On a server managed by NetworkManager or
 systemd-networkd, the card says so and changes nothing.
+
+## Restarting the server
+
+Settings > **Restart the server** restarts the computer. The dashboard asks the root unit
+`slate-server-reboot.path` (it can't restart the computer itself), then waits and reloads when the
+server answers again; everyone signs in again. Slate PCs already running keep working, because they
+loaded their system into memory at startup, and check in again when it's back. It's refused while an
+update is installing, and a network change still waiting for **Keep** is undone by the restart. Every
+restart is on the Activity page.
 
 ## Backup and restore
 
