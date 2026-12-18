@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))

@@ -2,6 +2,13 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.14.1
+- **Fixed: the old address stayed after switching from DHCP to a fixed address.** The DHCP client
+  wasn't stopped, so it kept renewing the old lease and the server answered on both addresses. Changes
+  now take the port down using the settings it was actually running, and stop any DHCP client left on
+  it. A server already showing two addresses drops the old one at its next restart (or run
+  `sudo dhcpcd --release eno1`, with your port's name).
+
 ## 0.14.0
 - **Set the server's own address.** Settings > **This server's network address** gives the server a
   fixed address (address, prefix, gateway, DNS) or puts it back on DHCP. Nothing is final until it's

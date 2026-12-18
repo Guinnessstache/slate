@@ -104,8 +104,25 @@ def rewrite(text, n):
     return "".join(out)
 
 
-def restart(iface):
-    sh("ifdown", "--force", "-i", str(IFACES), iface, timeout=60)
+def stop_dhcp(iface):
+    """Make sure no DHCP client is still looking after this port. Otherwise it keeps renewing the old
+    lease and puts that address back next to the new one."""
+    if shutil.which("dhcpcd"):
+        sh("dhcpcd", "--release", iface, timeout=20)
+    if shutil.which("dhclient"):
+        sh("dhclient", "-r", "-pf", f"/run/dhclient.{iface}.pid", iface, timeout=20)
+    sh("pkill", "-f", rf"(dhclient|dhcpcd)\b.*\b{iface}\b", timeout=10)
+
+
+def restart(iface, running):
+    """Take the port down using the settings it is running now (`running`, the interfaces file's text
+    before this change), so ifdown stops what ifup started: for DHCP, that's the DHCP client.
+    Then bring it up with the file as it is now."""
+    active = NET / "active-interfaces"
+    active.write_text(running)
+    sh("ifdown", "--force", "-i", str(active), iface, timeout=60)
+    active.unlink(missing_ok=True)
+    stop_dhcp(iface)
     sh("ip", "addr", "flush", "dev", iface, timeout=10)
     return sh("ifup", "-i", str(IFACES), iface, timeout=120) == 0
 
@@ -172,7 +189,7 @@ def main():
     IFACES.write_text(rewrite(old_ifaces, new))
     if new["mode"] == "static" and new["dns"] and old_resolv is not None:
         RESOLV.write_text("# Set from the Slate Server dashboard\n" + "".join(f"nameserver {d}\n" for d in new["dns"]))
-    ok = restart(new["iface"])
+    ok = restart(new["iface"], old_ifaces)
 
     deadline = time.time() + WAIT
     status(id=rid, state="waiting", new=new, deadline=deadline, applied=ok,
@@ -190,10 +207,11 @@ def main():
         status(id=rid, state="kept", new=new, message="The new network settings are kept.")
         return 0
     # not confirmed (or "Go back"): the old settings return
+    tried = IFACES.read_text()
     IFACES.write_text(old_ifaces)
     if old_resolv is not None:
         RESOLV.write_text(old_resolv)
-    restart(new["iface"])
+    restart(new["iface"], tried)
     status(id=rid, state="reverted", new=new,
            message="Went back to the previous network settings" + (" as asked." if answer == f"{rid} revert" else
                                                                   ": nobody confirmed the new address in time."))
