@@ -2,6 +2,11 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.14.3
+- **Fixed: applying the address the server already has was refused** ("another device already answers"):
+  the server was answering its own check. Now you can change just the DNS servers or gateway.
+- The last network change's result can be closed with **✕** (it also goes away by itself after 10 minutes).
+
 ## 0.14.2
 - **Restart the server from the dashboard.** Settings > **Restart the server**. The page waits and
   reloads when the server is back. Slate PCs that are running carry on (their system is in memory);

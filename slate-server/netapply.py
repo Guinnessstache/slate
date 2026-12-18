@@ -142,6 +142,12 @@ def in_use(addr):
     """Something else already answers on this address (asked before it's ours)."""
     if DRY or os.environ.get("SLATE_NET_SKIP_PING") == "1" or not shutil.which("ping"):
         return False                                  # install.sh adds iputils-ping; without it, no check
+    try:                                              # already ours (changing DNS or the gateway only):
+        mine = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=10).stdout
+        if re.search(rf"\sinet {re.escape(addr)}/", mine):   # it would answer its own ping
+            return False
+    except (OSError, subprocess.SubprocessError):
+        pass
     return sh("ping", "-c", "2", "-W", "1", addr, timeout=10) == 0
 
 

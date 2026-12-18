@@ -833,7 +833,9 @@ function drawNetAddr(){const d=NETD,f=$('#fNetAddr');if(!d)return;
     $('#netKeep')&&($('#netKeep').onclick=()=>netAnswer('keep'));$('#netBack').onclick=()=>netAnswer('revert');
     NETT=setTimeout(loadNet,2000);
   }else{w.hidden=!(st.state&&Date.now()/1000-(st.updated||0)<600);f.hidden=false;
-    if(!w.hidden)w.innerHTML=`<div class="banner ${st.state==='kept'?'ok':'warn'}" style="margin:0 0 10px;display:block">${esc(st.message||'')}</div>`}}
+    try{if(st.id&&localStorage.getItem('slateNetSeen')===st.id+st.state)w.hidden=true}catch(e){}
+    if(!w.hidden){w.innerHTML=`<div class="banner ${st.state==='kept'?'ok':'warn'}" style="margin:0 0 10px;display:flex;gap:10px;align-items:flex-start"><span style="flex:1 1 auto">${esc(st.message||'')}</span><button type="button" id="netDismiss" title="Hide this message" style="padding:0 8px">✕</button></div>`;
+      $('#netDismiss').onclick=()=>{try{localStorage.setItem('slateNetSeen',st.id+st.state)}catch(e){}w.hidden=true}}}}
 function fillNetForm(){const d=NETD,f=$('#fNetAddr'),i=d.interfaces.find(x=>x.name===f.iface.value)||d.interfaces[0];if(!i)return;
   f.mode.value=i.mode==='dhcp'?'static':i.mode==='static'?'static':'static';f.address.value=i.ip;f.prefix.value=String(i.prefix);f.gateway.value=i.gateway||'';f.dns.value=d.dns.join(', ');netMode()}
 function netMode(){$('#netStatic').hidden=$('#fNetAddr').mode.value==='dhcp'}
