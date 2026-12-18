@@ -2,6 +2,15 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.14.0
+- **Set the server's own address.** Settings > **This server's network address** gives the server a
+  fixed address (address, prefix, gateway, DNS) or puts it back on DHCP. Nothing is final until it's
+  confirmed: open the dashboard at the new address and click **Keep** within 5 minutes, or the server
+  goes back to its old settings by itself, including if it restarts before you confirm. It checks that
+  no other device already answers on the address first. Network boot follows the new address once
+  kept; running PCs pick it up when they next restart. Works on servers set up with Debian's
+  `/etc/network/interfaces` (the Slate Server ISO is). Adds the `ifupdown` and `iputils-ping` packages.
+
 ## 0.13.0
 - **Sound output per PC.** PCs report their sound outputs with each check-in; **Sound** on the PCs page
   picks one (and, if you like, a volume) for that PC. Slate switches to it when the PC starts, when that

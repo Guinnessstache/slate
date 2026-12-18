@@ -1,0 +1,14 @@
+[Unit]
+Description=Slate Server: undo a network address change that wasn't confirmed before a restart
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target networking.service
+Wants=network-pre.target
+ConditionPathExists=/var/lib/slate-server/net/status.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/slate-server/netapply.py --boot
+
+[Install]
+WantedBy=multi-user.target

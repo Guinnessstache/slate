@@ -28,7 +28,7 @@ if [ "$INSTALLER" = 1 ]; then
 else
   echo "==> Installing packages"
   apt-get update -qq
-  apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 xorriso dnsmasq-base curl >/dev/null
+  apt-get install -y --no-install-recommends python3 openssl ca-certificates iproute2 xorriso dnsmasq-base curl iputils-ping ifupdown >/dev/null
   # Signage slide decks: LibreOffice (no GUI) turns PowerPoint and OpenDocument decks into PDF, poppler
   # draws the pages; Carlito and Caladea stand in for Calibri and Cambria so slides keep their layout.
   # Not fatal: everything else works without them, and decks say what's missing.
@@ -47,6 +47,7 @@ install -d -o slate-server -g slate-server -m 755 "$BOOT"
 usermod -aG systemd-journal slate-server
 # The dashboard asks for updates by writing a file here; slate-server-update.service (root) does them
 install -d -o slate-server -g slate-server -m 700 "$DATA/update"
+install -d -o slate-server -g slate-server -m 700 "$DATA/net"     # network address changes (netapply.py)
 
 echo "==> Update settings"
 mkdir -p /etc/slate-server
@@ -72,7 +73,7 @@ echo "==> Copying the app to $APP"
 rm -rf "$APP.new"
 mkdir -p "$APP.new"
 cp -r "$HERE/app" "$APP.new/"
-cp "$HERE/firstboot.sh" "$HERE/get-bootloaders.sh" "$HERE/update.sh" "$APP.new/"
+cp "$HERE/firstboot.sh" "$HERE/get-bootloaders.sh" "$HERE/update.sh" "$HERE/netapply.py" "$APP.new/"
 [ -f "$HERE/CHANGELOG.md" ] && cp "$HERE/CHANGELOG.md" "$APP.new/"
 chown -R root:root "$APP.new"
 chmod -R a+rX,go-w "$APP.new"
@@ -90,19 +91,22 @@ echo "==> Service"
 install -m 644 "$HERE/systemd/slate-server.service" /etc/systemd/system/slate-server.service
 install -m 644 "$HERE/systemd/slate-dnsmasq.service" "$HERE/systemd/slate-dnsmasq.path" \
   "$HERE/systemd/slate-dnsmasq-restart.service" \
-  "$HERE/systemd/slate-server-update.service" "$HERE/systemd/slate-server-update.path" /etc/systemd/system/
+  "$HERE/systemd/slate-server-update.service" "$HERE/systemd/slate-server-update.path" \
+  "$HERE/systemd/slate-server-net.service" "$HERE/systemd/slate-server-net.path" \
+  "$HERE/systemd/slate-server-net-boot.service" /etc/systemd/system/
 if [ "$INSTALLER" = 1 ]; then
   # Inside the Debian installer: enable for first boot, don't start anything in the chroot
   install -m 644 "$HERE/systemd/slate-server-firstboot.service" /etc/systemd/system/
   systemctl enable slate-server-firstboot.service slate-server.service slate-dnsmasq.service slate-dnsmasq.path \
-    slate-server-update.path >/dev/null
+    slate-server-update.path slate-server-net.path slate-server-net-boot.service >/dev/null
   echo "Slate Server will start on first boot."
   exit 0
 fi
 systemctl daemon-reload
-systemctl enable slate-server.service slate-dnsmasq.service slate-dnsmasq.path slate-server-update.path >/dev/null
+systemctl enable slate-server.service slate-dnsmasq.service slate-dnsmasq.path slate-server-update.path slate-server-net.path \
+  slate-server-net-boot.service >/dev/null
 systemctl restart slate-server.service
-systemctl start slate-server-update.path
+systemctl start slate-server-update.path slate-server-net.path
 systemctl restart slate-dnsmasq.path slate-dnsmasq.service
 
 # Give it a moment to create the certificate and first password, then show what it printed

@@ -121,6 +121,9 @@ pre.log{background:#0d0e10;border:1px solid var(--line);border-radius:10px;paddi
 .sgnow{padding:10px 12px;border-radius:10px;background:var(--bg3)}
 label.btn{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-weight:500}
 label.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.banner{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg3)}
+.banner.warn{background:#3b2b0c;border-color:#94701d}
+.banner.ok{background:#0f2c1b;border-color:#22804b}
 body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
 #vMsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mut);pointer-events:none}
 #vMsg b{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
@@ -318,6 +321,26 @@ body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
       <div class="row" style="margin-top:10px"><button id="bUpdLog">Show the update log</button></div>
       <pre class="log" id="uLog" hidden></pre>
     </div>
+    <div class="card" id="cNet">
+      <h2>This server's network address</h2>
+      <p class="mut" style="margin:0 0 10px">Give the server a fixed address instead of the one DHCP hands it, or go back to DHCP. Nothing is final until you confirm it: after you apply, open the dashboard at the new address and click <b>Keep</b> within 5 minutes. If you don't (or can't reach it), the server goes back to its old settings by itself.</p>
+      <div id="netNow" class="mut" style="margin-bottom:10px"></div>
+      <div id="netWait" hidden></div>
+      <form id="fNetAddr" autocomplete="off">
+        <div class="row">
+          <label>Network port<select name="iface"></select></label>
+          <label>Settings<select name="mode"><option value="static">Fixed address</option><option value="dhcp">DHCP (automatic)</option></select></label>
+        </div>
+        <div class="row" id="netStatic">
+          <label>Address<input name="address" placeholder="192.168.1.65" inputmode="decimal"></label>
+          <label>Prefix<select name="prefix"></select></label>
+          <label>Gateway<input name="gateway" placeholder="192.168.1.1" inputmode="decimal"></label>
+          <label>DNS servers<input name="dns" placeholder="192.168.1.1, 1.1.1.1"></label>
+        </div>
+        <p class="mut" style="margin:6px 0 10px"><small>Slate PCs started from this server keep looking for its old address until they restart (they're booted with it). Pick an address outside your DHCP server's pool, or reserve it there. Your browser will warn about the certificate at the new address, as it did at first: continue past it. Signing in again is needed there too.</small></p>
+        <div class="row" style="justify-content:flex-end"><span class="err" id="netErr" style="flex:1 1 auto"></span><button class="pri">Apply</button></div>
+      </form>
+    </div>
     <div class="card" id="cBak">
       <h2>Backup and restore</h2>
       <p class="mut" style="margin:0 0 10px">A backup has everything needed to bring this server back on a fresh install: settings, sign-in accounts, messages and links, the PC list, the activity log, and the server's certificate (so PCs and browsers keep trusting it). Slate images aren't included; download them again after a restore. The file is encrypted with your passphrase: keep both somewhere safe, away from this server.</p>
@@ -434,7 +457,7 @@ let tab='overview';
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;
   for(const x of document.querySelectorAll('#tabs button'))x.classList.toggle('on',x===b);
   for(const p of ['overview','images','netboot','pcs','messages','chat','signage','settings','activity'])$('#p'+p[0].toUpperCase()+p.slice(1)).hidden=p!==tab;
-  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();if(tab==='chat')loadChats();if(tab==='signage')loadSign();if(tab==='netboot')loadSubPcs();refresh()};
+  if(tab==='images'&&!remote)loadRemote();if(tab==='activity')loadAudit();if(tab==='settings'){fillSettings();loadUpdate()}if(tab==='pcs')loadPcs();if(tab==='messages')loadMsgs();if(tab==='chat')loadChats();if(tab==='signage')loadSign();if(tab==='settings')loadNet();if(tab==='netboot')loadSubPcs();refresh()};
 
 /* ---- status ---- */
 let ST=null,remote=null,timer=null,UPDATING=false,PAGE_VER=null,UPD=null;
@@ -767,6 +790,38 @@ $('#sgUp').onchange=async e=>{const files=[...e.target.files];e.target.value='';
     catch(err){row.querySelector('.bar').outerHTML=`<span class="err">${esc(err.message)}</span>`}}
   loadSign(true)};
 
+/* ---- this server's network address ---- */
+let NETD=null,NETT=null;
+const prefixOpts=()=>[30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,8].map(p=>{const m=(0xffffffff<<(32-p))>>>0;return `<option value="${p}">/${p} (${[24,16,8,0].map(s=>(m>>>s)&255).join('.')})</option>`}).join('');
+$('#fNetAddr').prefix.innerHTML=prefixOpts();
+async function loadNet(){try{NETD=await api('network')}catch(e){$('#netNow').textContent=e.message;return}drawNetAddr()}
+function drawNetAddr(){const d=NETD,f=$('#fNetAddr');if(!d)return;
+  if(!d.managed){$('#netNow').innerHTML="This server's network isn't set up with Debian's <code>/etc/network/interfaces</code>, so it can't be changed from here.";f.hidden=true;return}
+  $('#netNow').innerHTML=d.interfaces.map(i=>`<b>${esc(i.name)}</b>: ${esc(i.ip)}/${i.prefix}${i.gateway?`, gateway ${esc(i.gateway)}`:''} · ${i.mode==='static'?'fixed address':i.mode==='dhcp'?'from DHCP':'set outside Slate'}`).join('<br>')+(d.dns.length?`<br>DNS: ${d.dns.map(esc).join(', ')}`:'');
+  if(!f.iface.options.length){f.iface.innerHTML=d.interfaces.map(i=>`<option>${esc(i.name)}</option>`).join('');fillNetForm()}
+  const st=d.status||{},w=$('#netWait');clearTimeout(NETT);
+  if(st.state==='applying'||st.state==='waiting'){
+    const n=st.new||{},addr=n.mode==='dhcp'?null:n.address,left=st.deadline?Math.max(0,Math.round(st.deadline-Date.now()/1000)):null,here=d.here===addr;
+    w.hidden=false;f.hidden=true;
+    w.innerHTML=`<div class="banner warn" style="margin:0 0 10px;display:block"><b>${st.state==='applying'?'Applying…':here?'Keep these network settings?':'Waiting for confirmation'}</b><br>`
+      +(here?`You reached the server at its new address, so it works. Keep it, or go back to the old settings.`:addr?`Open <a href="https://${esc(addr)}${location.port?":"+location.port:""}/" target="_blank" rel="noopener">https://${esc(addr)}${location.port?":"+location.port:""}</a>, sign in, and click <b>Keep</b> there.`:`The server now gets its address from DHCP. Find it on your DHCP server or on the server's screen, open it, sign in and click <b>Keep</b>.`)
+      +(left!=null?` ${left>0?`It goes back to the old settings in ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}.`:'Going back now…'}`:'')
+      +`<div class="row" style="margin-top:10px;gap:8px">${here||n.mode==='dhcp'?'<button class="pri" id="netKeep">Keep</button>':''}<button id="netBack">Go back now</button></div></div>`;
+    $('#netKeep')&&($('#netKeep').onclick=()=>netAnswer('keep'));$('#netBack').onclick=()=>netAnswer('revert');
+    NETT=setTimeout(loadNet,2000);
+  }else{w.hidden=!(st.state&&Date.now()/1000-(st.updated||0)<600);f.hidden=false;
+    if(!w.hidden)w.innerHTML=`<div class="banner ${st.state==='kept'?'ok':'warn'}" style="margin:0 0 10px;display:block">${esc(st.message||'')}</div>`}}
+function fillNetForm(){const d=NETD,f=$('#fNetAddr'),i=d.interfaces.find(x=>x.name===f.iface.value)||d.interfaces[0];if(!i)return;
+  f.mode.value=i.mode==='dhcp'?'static':i.mode==='static'?'static':'static';f.address.value=i.ip;f.prefix.value=String(i.prefix);f.gateway.value=i.gateway||'';f.dns.value=d.dns.join(', ');netMode()}
+function netMode(){$('#netStatic').hidden=$('#fNetAddr').mode.value==='dhcp'}
+$('#fNetAddr').iface.onchange=fillNetForm;$('#fNetAddr').mode.onchange=netMode;
+async function netAnswer(a){try{await api('network/confirm',{id:NETD.status.id,answer:a});toast(a==='keep'?'Kept':'Going back to the previous settings');setTimeout(loadNet,1500)}catch(err){toast(err.message)}}
+$('#fNetAddr').onsubmit=async e=>{e.preventDefault();const f=e.target;$('#netErr').textContent='';
+  const body={iface:f.iface.value,mode:f.mode.value,address:f.address.value.trim(),prefix:+f.prefix.value,gateway:f.gateway.value.trim(),dns:f.dns.value};
+  const desc=body.mode==='dhcp'?'get its address from DHCP':`use ${body.address}/${body.prefix}`;
+  if(!confirm(`Change ${body.iface} to ${desc}? This page loses the server for a moment. Then open the new address, sign in and click Keep within 5 minutes, or it goes back by itself.`))return;
+  try{await api('network',body);toast('Applying…');setTimeout(loadNet,1500)}catch(err){$('#netErr').textContent=err.message}};
+
 /* ---- backup and restore ---- */
 $('#fBak').onsubmit=async e=>{e.preventDefault();const f=e.target;
   if(f.p1.value!==f.p2.value){toast("The two passphrases don't match");return}
@@ -949,7 +1004,9 @@ async function loadAudit(){try{const r=await api('audit');
   $('#aLog').innerHTML=r.entries.length?r.entries.map(a=>`<tr><td>${when(a.t)}</td><td>${esc(a.user)}</td><td class="mut">${esc(a.ip)}</td><td>${esc(a.action)}</td></tr>`).join(''):'<tr><td class="mut">Nothing yet.</td></tr>'}catch(e){toast(e.message)}}
 
 /* ---- start ---- */
-async function start(){show('vApp');await refresh();fillSettings()}
+async function start(){show('vApp');await refresh();fillSettings();
+  // signed in while a network change waits for confirmation: go straight to it
+  try{const n=await api('network');if(n.status&&n.status.state==='waiting'){$('#tabs [data-t=settings]').click();setTimeout(()=>$('#cNet').scrollIntoView({block:'center'}),300)}}catch(_){}}
 // A console window opened from the dashboard (#remote=…) shows only the remote screen.
 const POP=(()=>{const h=new URLSearchParams(location.hash.slice(1));const id=h.get('remote');
   return id&&/^[0-9a-f]{16}$/.test(id)?{id,host:h.get('host')||'',control:h.get('control')==='1',mode:h.get('mode')||'',msg:h.get('msg')||'Connecting'}:null})();

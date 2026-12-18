@@ -1,0 +1,10 @@
+[Unit]
+Description=Slate Server: change this server's network address (asked for in the dashboard)
+
+[Service]
+# Runs as root on purpose: it edits /etc/network/interfaces and restarts that one interface. It checks
+# every value of the request again, and puts the old settings back unless the change is confirmed from
+# the new address within 5 minutes.
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/slate-server/netapply.py
+TimeoutStartSec=15min

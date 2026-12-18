@@ -300,6 +300,34 @@ and must come from the dashboard's own page (the `Origin` is checked), and the P
 one-time token. One session per PC at a time. Needs Slate v0.6.0 or newer on the PC; older ones show
 "No remote".
 
+## This server's network address
+
+Settings > **This server's network address** shows the address each network port has now (and
+whether it came from DHCP), and changes it: a fixed address with prefix, gateway and up to three DNS
+servers, or back to DHCP. The dashboard can't change the network itself (it runs as an unprivileged
+user); it hands the request to `netapply.py`, which runs as root through `slate-server-net.path` and
+checks every value again.
+
+Because a wrong address would lock you out, a change has to be confirmed from the new address:
+
+1. **Apply.** The server checks that nothing else answers on the new address, backs up
+   `/etc/network/interfaces`, rewrites only that port's settings (comments and other ports are left
+   alone) and restarts the port.
+2. **Open the dashboard at the new address** (the page links to it), accept the certificate warning
+   as you did at first, and sign in. The dashboard opens on the confirmation.
+3. **Keep**, within 5 minutes. **Keep** only works from the new address, so it proves the address
+   works. If nobody confirms in time, if you click **Go back now**, or if the server restarts or loses
+   power before you confirm (`slate-server-net-boot.service` checks at startup, before the network
+   comes up), the old settings come back.
+
+Once kept, network boot follows the new address straight away. PCs already running keep looking for
+the old address until they restart, because they were started with it. Pick an address outside your
+DHCP server's pool, or reserve it there. Every change and how it ended is on the Activity page.
+
+This works on servers set up with Debian's `/etc/network/interfaces` (ifupdown), which is what the
+Slate Server ISO and a standard Debian install use. On a server managed by NetworkManager or
+systemd-networkd, the card says so and changes nothing.
+
 ## Backup and restore
 
 Settings > **Backup and restore**. **Download a backup** asks for a passphrase (8 characters or more)

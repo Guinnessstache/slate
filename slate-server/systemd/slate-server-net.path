@@ -1,0 +1,9 @@
+[Unit]
+Description=Slate Server: watch for a network address change from the dashboard
+
+[Path]
+PathExists=/var/lib/slate-server/net/request
+Unit=slate-server-net.service
+
+[Install]
+WantedBy=multi-user.target

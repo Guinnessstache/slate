@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -532,6 +532,85 @@ def exit_reason(c):
     if rc == 0:
         return "it quit without being asked to"
     return f"it exited with error code {rc}"
+
+
+# ---------------------------------------------------------------- this server's network address
+# The dashboard can't change the network itself (it runs unprivileged). It writes NET_DIR/request and
+# netapply.py (root, via slate-server-net.path) checks it, applies it, and waits for NET_DIR/confirm,
+# which is written only when someone signs in at the new address and clicks Keep. Otherwise it goes back.
+NET_DIR = DATA / "net"
+IFACES_FILE = Path(os.environ.get("SLATE_NET_INTERFACES", "/etc/network/interfaces"))
+
+
+def net_status():
+    try:
+        return json.loads((NET_DIR / "status.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def net_current():
+    """What the dashboard shows: each wired port's address, the gateway, DNS, and DHCP or fixed."""
+    try:
+        text = IFACES_FILE.read_text()
+    except OSError:
+        text = None
+    gw = {}
+    try:
+        r = subprocess.run(["ip", "-j", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=5)
+        for x in json.loads(r.stdout or "[]"):
+            gw.setdefault(x.get("dev"), x.get("gateway"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        dns = re.findall(r"^nameserver\s+([\d.]+)", Path("/etc/resolv.conf").read_text(), re.M)[:3]
+    except OSError:
+        dns = []
+    out = []
+    for i in (nb.interfaces() if nb else []):
+        m = re.search(rf"^iface\s+{re.escape(i['name'])}\s+inet\s+(\w+)", text or "", re.M)
+        out.append({**i, "gateway": gw.get(i["name"]), "mode": m.group(1) if m else "unknown"})
+    return {"interfaces": out, "dns": dns, "managed": text is not None, "status": net_status()}
+
+
+def net_watch():
+    """Log how a network change ended, and point network boot at the new address when it's kept."""
+    logged = DATA / "net-logged"               # the last outcome already in the Activity log
+    try:
+        seen = tuple(json.loads(logged.read_text()))
+    except (OSError, ValueError, TypeError):
+        st = net_status()                       # nothing logged yet: only a revert made at startup is news
+        seen = None if st.get("at_boot") else (st.get("id"), st.get("state"))
+    first = True
+    while True:
+        if not first:
+            time.sleep(3)
+        first = False
+        st = net_status()
+        key = (st.get("id"), st.get("state"))
+        if key == seen:
+            continue
+        seen = key
+        if st.get("state") in ("kept", "reverted", "failed"):
+            try:
+                logged.write_text(json.dumps(list(key)))
+            except OSError:
+                pass
+        new = st.get("new") or {}
+        what = "DHCP" if new.get("mode") == "dhcp" else f"{new.get('address')}/{new.get('prefix')}"
+        if st.get("state") == "kept":
+            audit("system", "", f"Network: {new.get('iface')} now uses {what} (confirmed)")
+            try:
+                refresh_netboot()
+            except Exception:                   # network boot catches up at its next refresh
+                pass
+            write_issue(None)
+        elif st.get("state") in ("reverted", "failed"):
+            audit("system", "", f"Network: change to {what} on {new.get('iface') or '?'} not made: {st.get('message')}")
+            try:
+                refresh_netboot()
+            except Exception:
+                pass
 
 
 def clean_subnets(raw):
@@ -1673,6 +1752,52 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 audit(user, ip, (f"Made {', '.join(names[:10])} a sign in {groups[gid]}" if gid else
                                  f"Made {', '.join(names[:10])} an ordinary PC again (no signage)"))
                 return self.send_json({"ok": True})
+            if method == "GET" and path == "/api/network":
+                return self.send_json({**net_current(), "here": self.connection.getsockname()[0]})
+            if method == "POST" and path == "/api/network":
+                b = self.body_json()
+                st = net_status()
+                if st.get("state") in ("applying", "waiting") or (NET_DIR / "request").exists():
+                    return self.send_json({"error": "A network change is already waiting to be confirmed"}, 409)
+                iface = str(b.get("iface") or "")
+                if iface not in [i["name"] for i in (nb.interfaces() if nb else [])]:
+                    return self.send_json({"error": "Unknown network port"}, 400)
+                req = {"iface": iface, "mode": "dhcp" if b.get("mode") == "dhcp" else "static"}
+                if req["mode"] == "static":
+                    try:
+                        ipi = ipaddress.ip_interface(f"{str(b.get('address')).strip()}/{int(b.get('prefix'))}")
+                        gw = ipaddress.ip_address(str(b.get("gateway")).strip())
+                        dns = [str(ipaddress.ip_address(x.strip())) for x in str(b.get("dns") or "").replace(",", " ").split() if x.strip()][:3]
+                    except (ValueError, TypeError):
+                        return self.send_json({"error": "Check the address, prefix, gateway and DNS servers"}, 400)
+                    if ipi.version != 4 or not 8 <= ipi.network.prefixlen <= 30:
+                        return self.send_json({"error": "Use an IPv4 address with a prefix from /8 to /30"}, 400)
+                    if ipi.ip in (ipi.network.network_address, ipi.network.broadcast_address):
+                        return self.send_json({"error": f"{ipi.ip} is the network's own or broadcast address on {ipi.network}"}, 400)
+                    if gw not in ipi.network or gw == ipi.ip:
+                        return self.send_json({"error": f"The gateway has to be another address on {ipi.network}"}, 400)
+                    req.update(address=str(ipi.ip), prefix=ipi.network.prefixlen, gateway=str(gw), dns=dns)
+                req["id"] = secrets.token_hex(8)
+                NET_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = NET_DIR / "request.tmp"
+                tmp.write_text(json.dumps(req))
+                os.replace(tmp, NET_DIR / "request")              # slate-server-net.path fires on this
+                what = "DHCP" if req["mode"] == "dhcp" else f"{req['address']}/{req['prefix']}, gateway {req['gateway']}"
+                audit(user, ip, f"Network: asked to change {iface} to {what} (it goes back unless confirmed from the new address)")
+                return self.send_json({"ok": True, "id": req["id"]})
+            if method == "POST" and path == "/api/network/confirm":
+                b = self.body_json()
+                st = net_status()
+                if st.get("state") != "waiting" or b.get("id") != st.get("id"):
+                    return self.send_json({"error": "No network change is waiting"}, 409)
+                keep = b.get("answer") == "keep"
+                new = st.get("new") or {}
+                here = self.connection.getsockname()[0]
+                if keep and new.get("mode") == "static" and here != new.get("address"):
+                    return self.send_json({"error": f"Open the dashboard at https://{new.get('address')} to keep it, so we know it works"}, 400)
+                (NET_DIR / "confirm").write_text(f"{st['id']} {'keep' if keep else 'revert'}")
+                audit(user, ip, "Network: " + ("kept the new settings" if keep else "asked to go back to the previous settings"))
+                return self.send_json({"ok": True})
             if method == "POST" and path == "/api/clients/audio":
                 b = self.body_json()
                 mac = clean(b.get("id"), 17).lower()
@@ -2335,6 +2460,7 @@ def main():
     global nb
     load_pcs()
     threading.Thread(target=pcs_saver, daemon=True).start()
+    threading.Thread(target=net_watch, daemon=True).start()
     # decks whose conversion was cut short by a restart
     for k, m in sign_state(load_state())["media"].items():
         if m.get("type") == "slides" and m.get("state") == "converting":
