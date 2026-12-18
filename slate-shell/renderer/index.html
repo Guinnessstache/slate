@@ -454,7 +454,7 @@ const pol=()=>FL.st&&FL.st.enabled&&FL.st.policy||null;
 const idleLocked=()=>!!(pol()&&pol().locked&&pol().idle!=null);
 function idleSecs(){const p=pol();return p&&p.idle!=null&&(p.locked||!S.idleSet)?p.idle:S.idle}
 function durStr(sec){if(sec<60)return`${sec} sec`;const m=Math.round(sec/60);if(m<60)return`${m} min`;const h=Math.floor(m/60),r=m%60;return`${h} hour${h==1?'':'s'}${r?` ${r} min`:''}`}
-const RST={end:0,by:'',iv:null};
+const RST={end:0,by:'',kind:'restart',iv:null};
 let SIGNON=false;                                      // a sign: the player window covers the desktop
 const flMsgs=()=>FL.st?.messages||[],flLinks=()=>FL.st?.links||[];
 const LVL={info:'Info',warning:'Warning',urgent:'Urgent'};
@@ -1043,8 +1043,8 @@ function tick(){
  if(SIGNON&&!RST.end){b.hidden=true;return}            // signs don't idle out or time out
  if(RST.end){                                          // IT is restarting this PC: nothing else matters now
   const left=Math.max(0,Math.ceil((RST.end-Date.now())/1000));
-  if(!left){RST.end=0;b.hidden=true;closeModal();closeMenu();wipe('restart');return}
-  if(b.hidden||!$('#rstNow',b)){raise();b.hidden=false;b.innerHTML=`<b>${esc(RST.by)} from IT is restarting this PC</b> in <span id="rstLeft"></span>. Everything in this session will be erased: copy any files you need to a USB drive now. <button id="rstNow">Restart now</button>`;$('#rstNow').onclick=()=>{RST.end=Date.now()}}
+  if(!left){RST.end=0;b.hidden=true;closeModal();closeMenu();wipe(RST.kind);return}
+  if(b.hidden||!$('#rstNow',b)){raise();b.hidden=false;b.innerHTML=`<b>${esc(RST.by)} from IT is ${RST.kind==='shutdown'?'shutting down':'restarting'} this PC</b> in <span id="rstLeft"></span>. Everything in this session will be erased: copy any files you need to a USB drive now. <button id="rstNow">${RST.kind==='shutdown'?'Shut down now':'Restart now'}</button>`;$('#rstNow').onclick=()=>{RST.end=Date.now()}}
   $('#rstLeft').textContent=left>=60?`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`:`${left} s`;return}
  const p=pol();
  if(p&&p.max){                                         // the longest a session may last, set by IT
@@ -1173,7 +1173,7 @@ if(NATIVE){
  sl.onSignage(r=>{const was=SIGNON;SIGNON=!!r.on;
   if(SIGNON&&!was){closeModal();closeMenu();wipe('end')}             // a fresh, empty session under the sign
   else if(!SIGNON&&was){toast('This PC is an ordinary Slate PC again')}});
- sl.onRestart(r=>{RST.by=r.by;RST.end=Date.now()+r.delay*1000;tick()});
+ sl.onRestart(r=>{RST.by=r.by;RST.kind=r.kind==='shutdown'?'shutdown':'restart';RST.end=Date.now()+r.delay*1000;tick()});
  sl.onRemoteAsk(remoteAsk);
  sl.onRemoteAsked(o=>{if(RM.askId===o.id){RM.askId=null;closeModal();if(o.timedOut)toast('The request from IT to see this screen was cancelled: nobody answered.',6000)}});
  sl.onRemoteState(remoteState);

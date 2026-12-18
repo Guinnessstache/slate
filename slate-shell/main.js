@@ -285,7 +285,7 @@ async function wipeAll(why = 'end') {
 ipcMain.handle('session:end', (e) => fromShell(e) && wipeAll());
 ipcMain.handle('power', async (e, kind) => {
   if (!fromShell(e)) return false;
-  await wipeAll(RESTART.id && kind === 'restart' ? 'it-restart' : kind);
+  await wipeAll(RESTART.id && kind === RESTART.kind ? 'it-' + kind : kind);
   if (kind === 'quit') { app.quit(); return true; }
   if (LIVE) { execFile('systemctl', [kind === 'restart' ? 'reboot' : 'poweroff']); return true; }
   return false;                                         // dev mode: the desktop simulates it
@@ -1135,23 +1135,24 @@ async function signLoad(pl) {
   for (const f of fs.readdirSync(SIGN_CACHE)) if (!need.has(f)) fs.rm(path.join(SIGN_CACHE, f), { force: true }, () => {});
 }
 
-// ---------- restart from Slate Server ----------
-// IT can restart a PC (or all of them) from the PCs page. The person gets a countdown; when it ends
+// ---------- restart or shut down from Slate Server ----------
+// IT can restart or shut down a PC (or all of them) from the PCs page. The person gets a countdown; when it ends
 // the session is erased and the PC restarts. The PC tells the server it got the request (restartAck in
 // its check-ins) so it isn't repeated. A fallback restarts it even if the desktop doesn't respond.
-const RESTART = { id: null, timer: null };
-function restartFromServer(r) {
+const RESTART = { id: null, kind: 'restart', timer: null };
+function restartFromServer(r, kind = 'restart') {
   const id = String(r.id || '');
   if (!/^[0-9a-f]{8,32}$/.test(id) || RESTART.id === id) return;
   RESTART.id = id;
+  RESTART.kind = kind === 'shutdown' ? 'shutdown' : 'restart';
   const delay = Math.max(10, Math.min(600, +r.delay || 60));
   const by = String(r.by || 'IT').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40);
-  send('it:restart', { delay, by });
+  send('it:restart', { delay, by, kind: RESTART.kind });
   clearTimeout(RESTART.timer);
   RESTART.timer = setTimeout(async () => {             // the desktop normally does this itself at 0 s
     if (!LIVE) return;
-    try { await wipeAll(); } catch (_) {}
-    execFile('systemctl', ['reboot']);
+    try { await wipeAll('it-' + RESTART.kind); } catch (_) {}
+    execFile('systemctl', [RESTART.kind === 'shutdown' ? 'poweroff' : 'reboot']);
   }, (delay + 30) * 1000);
 }
 let fleetLast = '';
@@ -1167,7 +1168,7 @@ async function checkIn(once) {
         image: (BUILD && BUILD.version) || 'dev', model: MODEL, ram_mb: Math.round(os.totalmem() / 1048576), mem_used_mb: memUsedMb(), audio: await audioReport().catch(() => null),
         ...(LAST_EXIT && !FLEET.exitSent ? { lastExit: LAST_EXIT } : {}),
         uptime: Math.round(os.uptime()), boot: 'network', seen: [...FLEET.seen],
-        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'policy', 'signage'], session: FLEET.session,
+        features: [...(fs.existsSync(WAYVNC) ? ['remote'] : []), 'chat', 'restart', 'shutdown', 'policy', 'signage'], session: FLEET.session,
         ...(RESTART.id ? { restartAck: RESTART.id } : {}),
       });
       Object.assign(FLEET, cleanFleet(r), { connected: true, fails: 0, error: null });
@@ -1175,6 +1176,7 @@ async function checkIn(once) {
       FLEET.exitSent = true;
       audioApply(r.audio).catch(() => {});
       if (r.restart) restartFromServer(r.restart);
+      else if (r.shutdown) restartFromServer(r.shutdown, 'shutdown');
       signApply(r.sign && typeof r.sign === 'object' ? r.sign : null);
       if (r.chat && r.chat.last > CHAT.n) chatKick();
       if (+r.now) FLEET.skew = +r.now - Date.now() / 1000;

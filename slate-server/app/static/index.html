@@ -238,7 +238,7 @@ body.popout>*:not(#viewer):not(#toast):not(script){display:none!important}
 
   <main id="pPcs" hidden>
     <div class="card">
-      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate PCs <span class="badge" id="fCount"></span></h2><span class="row" style="gap:8px"><button id="bRestartAll">Restart all online PCs</button><button id="bWakeAll">Wake all offline PCs</button><button id="bForget">Remove offline PCs</button></span></div>
+      <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Slate PCs <span class="badge" id="fCount"></span></h2><span class="row" style="gap:8px"><button id="bRestartAll">Restart all online PCs</button><button id="bShutAll">Shut down all online PCs</button><button id="bWakeAll">Wake all offline PCs</button><button id="bForget">Remove offline PCs</button></span></div>
       <p class="mut" style="margin:0 0 8px">PCs that booted Slate from this server check in every 15 seconds; one that misses three check-ins shows as offline. The server remembers every PC, so <b>Wake</b> can switch an offline one back on, if Wake-on-LAN is turned on in its firmware. A woken PC starts whatever its boot order says: network-boot first to come up in Slate.</p>
       <div class="tbl"><table id="fList"></table></div>
     </div>
@@ -523,7 +523,7 @@ async function loadPcs(){
       <td>${esc(c.ip)}</td><td><code>${esc(c.mac)}</code></td><td>${esc(c.image||'?')}</td>
       <td>${c.ram_mb?(c.mem_used_mb?`<span class="${c.online&&c.mem_used_mb/c.ram_mb>.85?'err':''}" title="In use now, of the PC's total">${(c.mem_used_mb/1024).toFixed(1)} / ${(c.ram_mb/1024).toFixed(1)} GB</span>`:(c.ram_mb/1024).toFixed(1)+' GB'):'?'}</td><td>${c.uptime?dur(c.uptime):'?'}</td>
       <td class="${c.online?'':'mut'}">${ago(c.last)}</td>
-      <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}${c.audio&&c.audio.sinks&&c.audio.sinks.length?`<button data-audio="${esc(c.mac)}" title="${c.audio_pref&&c.audio_pref.sink?'Set from here':'The PC chooses'}">Sound${c.audio_pref?' •':''}</button>`:''}${c.online?(c.restarting?'<span class="badge warn" title="The person has a minute to save files first">Restarting…</span>':(c.features||[]).includes('restart')?`<button data-restart="${esc(c.mac)}" data-host="${esc(c.hostname)}">Restart</button>`:''):''}</td></tr>`).join('')
+      <td class="act">${!c.online?`${Date.now()/1000-c.woken<180?'<span class="badge warn">Waking…</span>':''}<button data-wake="${esc(c.mac)}">Wake</button><button data-forget="${esc(c.mac)}">Remove</button>`:!(c.features||[]).includes('remote')?`<small class="mut" title="Remote desktop needs Slate v0.6.0 or newer on the PC">No remote (Slate ${esc(c.image||'?')})</small>`:c.remote?`<span class="badge warn" title="Started by ${esc(c.remote.by)}">${c.remote.state==='live'?(c.remote.control?'Being controlled':'Being viewed'):'Connecting…'}</span>`:`<button data-rview="${esc(c.mac)}" data-host="${esc(c.hostname)}">View</button><button data-rctl="${esc(c.mac)}" data-host="${esc(c.hostname)}">Control</button>`}${c.online&&(c.features||[]).includes('chat')?`<button data-chat="${esc(c.mac)}">Chat</button>`:''}${c.audio&&c.audio.sinks&&c.audio.sinks.length?`<button data-audio="${esc(c.mac)}" title="${c.audio_pref&&c.audio_pref.sink?'Set from here':'The PC chooses'}">Sound${c.audio_pref?' •':''}</button>`:''}${c.online?(c.restarting?`<span class="badge warn" title="The person has a minute to save files first">${c.restarting==='shutdown'?'Shutting down…':'Restarting…'}</span>`:((c.features||[]).includes('restart')?`<button data-restart="${esc(c.mac)}" data-host="${esc(c.hostname)}">Restart</button>`:'')+((c.features||[]).includes('shutdown')?`<button data-shutdown="${esc(c.mac)}" data-host="${esc(c.hostname)}">Shut down</button>`:'')):''}</td></tr>`).join('')
       :'<tr><td class="mut">No Slate PC has checked in yet. PCs that boot Slate from this server (Network boot page) show up here within 15 seconds of reaching the desktop. They need Slate v0.5.0 or newer.</td></tr>';
     showCrash();
   }catch(e){$('#fList').innerHTML=`<tr><td class="err">${esc(e.message)}</td></tr>`}
@@ -532,6 +532,9 @@ $('#bWakeAll').onclick=async()=>{try{const r=await api('clients/wake',{offline:t
 $('#bRestartAll').onclick=async()=>{
   if(!confirm('Restart every online Slate PC? Each one warns the person using it, then erases its session and restarts a minute later.'))return;
   try{const r=await api('clients/restart',{all:true});toast(`Restarting ${r.restarting} PC${r.restarting==1?'':'s'} in about a minute`+(r.skipped?`. ${r.skipped} need${r.skipped==1?'s':''} Slate v0.9.0 or newer to be restarted from here.`:''),6000);loadPcs()}catch(e){toast(e.message)}};
+$('#bShutAll').onclick=async()=>{
+  if(!confirm('Shut down every online Slate PC? Each one warns the person using it, then erases its session and turns off a minute later. To start them again, use Wake (Wake-on-LAN) or their power buttons.'))return;
+  try{const r=await api('clients/restart',{all:true,action:'shutdown'});toast(`Shutting down ${r.restarting} PC${r.restarting==1?'':'s'} in about a minute`+(r.skipped?`. ${r.skipped} need${r.skipped==1?'s':''} Slate ${r.need} or newer to be shut down from here.`:''),6000);loadPcs()}catch(e){toast(e.message)}};
 $('#bForget').onclick=async()=>{try{const r=await api('clients/forget',{offline:true});toast(`Removed ${r.removed} offline PC${r.removed==1?'':'s'}`);loadPcs()}catch(e){toast(e.message)}};
 let MSGS=null;
 async function loadMsgs(quiet){
@@ -565,6 +568,9 @@ document.addEventListener('click',async e=>{
     else if((v=g('restart'))){const h=e.target.closest('button').dataset.host||v;
       if(!confirm(`Restart ${h}? The person using it gets a one-minute warning, then the session is erased and the PC restarts.`))return;
       await api('clients/restart',{id:v});toast(`${h} restarts in about a minute`);loadPcs()}
+    else if((v=g('shutdown'))){const h=e.target.closest('button').dataset.host||v;
+      if(!confirm(`Shut down ${h}? The person using it gets a one-minute warning, then the session is erased and the PC turns off. Start it again with Wake or its power button.`))return;
+      await api('clients/restart',{id:v,action:'shutdown'});toast(`${h} shuts down in about a minute`);loadPcs()}
     else if((v=g('wake'))){await api('clients/wake',{id:v});toast('Wake-up sent');loadPcs()}
     else if((v=g('rview'))||(v=g('rctl'))){openRemoteDlg(v,e.target.closest('button').dataset.host,!!g('rctl'))}
   }catch(err){toast(err.message)}

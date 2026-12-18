@@ -230,7 +230,7 @@ keeps them in memory; if the server goes down it carries on with what it has. We
 separate in-memory browser profile with downloads and pop-ups blocked. Backups include the groups but
 not the media files: after a restore, upload them again. Signage needs Slate v0.10.0 or newer.
 
-## Session rules and restarting PCs
+## Session rules, restarting and shutting down PCs
 
 Settings > **Sessions on Slate PCs** sets, for every Slate PC that checks in:
 
@@ -246,6 +246,12 @@ next check-in (within 15 seconds). The PC shows *IT is restarting this PC in 1:0
 so the person can copy files to USB first; then the session is erased and the PC restarts. The PC
 confirms it got the request, so it isn't restarted again when it comes back. Both need Slate v0.9.0
 or newer on the PC; every change and restart is on the Activity page.
+
+**Shut down** and **Shut down all online PCs** work the same way: a one-minute warning (*IT is shutting
+down this PC*, with **Shut down now**), then the session is erased and the PC turns off. Start PCs again
+with **Wake** / **Wake all offline PCs** (Wake-on-LAN) or their power buttons. Shutting down needs Slate
+v0.14.0 or newer on the PC. Older PCs are skipped and never receive it, so they can't restart by
+mistake: the request goes under its own name, which older Slate versions ignore.
 
 ## Sound output per PC
 

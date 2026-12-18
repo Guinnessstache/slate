@@ -2,6 +2,12 @@
 
 Newest first. Each section becomes the release notes the dashboard shows before you update.
 
+## 0.15.0
+- **Shut down PCs from the PCs page.** **Shut down** on each online PC and **Shut down all online PCs**
+  at the top. Like Restart, the person gets a one-minute warning (with **Shut down now**), then the
+  session is erased and the PC turns off. Start them again with Wake. Needs Slate v0.14.0 on the PCs;
+  older ones are skipped (and told so), never restarted instead.
+
 ## 0.14.3
 - **Fixed: applying the address the server already has was refused** ("another device already answers"):
   the server was answering its own check. Now you can change just the DNS servers or gateway.

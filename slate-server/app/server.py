@@ -33,7 +33,7 @@ from pathlib import Path
 
 from netboot import Netboot
 
-VERSION = "0.14.3"
+VERSION = "0.15.0"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SLATE_SERVER_DATA", "/var/lib/slate-server"))
 PORT = int(os.environ.get("SLATE_SERVER_PORT", "443"))
@@ -406,7 +406,8 @@ def client_payload(s, mac=None):
         elif rs and rs["acked"]:                          # it has it: don't send it again (or after it restarts)
             rs = None
     return {**({"remote": offer} if offer else {}), **({"chat": ch} if ch else {}),
-            **({"restart": {"id": rs["id"], "by": rs["by"], "delay": RESTART_DELAY}} if rs else {}),
+            # a shut-down goes under its own key, so a PC too old to know it ignores it instead of restarting
+            **({rs.get("action", "restart"): {"id": rs["id"], "by": rs["by"], "delay": RESTART_DELAY}} if rs else {}),
             **({"sign": sg} if (sg := sign_for(s, mac) if mac else None) else {}),
             **({"audio": ap} if (ap := (clients.get(mac) or {}).get("audio_pref") if mac else None) else {}),
             "policy": session_policy(s), "interval": CHECKIN_SECS, "now": time.time(),
@@ -438,7 +439,7 @@ def record_checkin(ip, b):
                  uptime=num(b.get("uptime"), 10 ** 8), boot=clean(b.get("boot"), 16),
                  seen=[clean(x, 16) for x in seen[:50]],
                  features=[f for f in (b.get("features") if isinstance(b.get("features"), list) else [])
-                           if f in ("remote", "chat", "restart", "policy", "signage")])
+                           if f in ("remote", "chat", "restart", "shutdown", "policy", "signage")])
         c["mem_used_mb"] = num(b.get("mem_used_mb"), 10 ** 7)
         au = b.get("audio") if isinstance(b.get("audio"), dict) else None
         if au is not None:                              # the PC's sound outputs, for the Sound dialog
@@ -691,7 +692,8 @@ def client_list():
     now = time.time()
     with lock:
         out = [{**{k: v for k, v in c.items() if not k.startswith("_")}, "online": now - c["last"] < ONLINE_SECS,
-                "restarting": c["mac"] in restarts and now - restarts[c["mac"]]["at"] < RESTART_DELAY + 120,
+                "restarting": (restarts[c["mac"]].get("action", "restart") if c["mac"] in restarts
+                               and now - restarts[c["mac"]]["at"] < RESTART_DELAY + 120 else False),
                 "remote": remote_for(c["mac"]), "woken": c.get("_woken", 0)} for c in clients.values()]
     return sorted(out, key=lambda c: (not c["online"], c["hostname"].lower(), c["ip"]))
 
@@ -976,14 +978,14 @@ def media_users(sg, sha):
 # ---------------------------------------------------------------- restart from the PCs page
 # A restart request waits here until the PC's next check-in picks it up (within 15 s); the PC then
 # counts down for a minute so the person can save files, erases the session and restarts.
-restarts = {}                               # MAC -> {"id", "by", "at", "acked"}
+restarts = {}                               # MAC -> {"id", "by", "at", "acked", "action"}
 
 
-def request_restart(macs, user):
+def request_restart(macs, user, action="restart"):
     now = time.time()
     with lock:
         for m in macs:
-            restarts[m] = {"id": secrets.token_hex(8), "by": user, "at": now, "acked": 0}
+            restarts[m] = {"id": secrets.token_hex(8), "by": user, "at": now, "acked": 0, "action": action}
 
 
 def seen_count(mid):
@@ -1321,7 +1323,7 @@ def remote_report(b):
         remote_finish(r, "timeout", "Nobody answered on the PC.")
     elif state == "stopped":
         # why the PC stopped it: the person, or something that erased the session on its own
-        why = {"it-restart": ("IT restarted the PC.", "system"), "restart": ("The person at the PC restarted it.", who),
+        why = {"it-restart": ("IT restarted the PC.", "system"), "it-shutdown": ("IT shut the PC down.", "system"), "restart": ("The person at the PC restarted it.", who),
                "shutdown": ("The person at the PC shut it down.", who), "sign": ("The PC became a sign.", "system"),
                "end": ("The Slate session on the PC ended (ended by the person, or by the idle or session-length rules).", "system")}.get(str(b.get("error") or ""), ("Stopped from the PC.", who))
         remote_finish(r, "ended", why[0], why[1])
@@ -1821,20 +1823,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if method == "POST" and path == "/api/clients/restart":
                 b = self.body_json()
+                action = "shutdown" if b.get("action") == "shutdown" else "restart"
+                need, verb = ("v0.14.0", "shut down") if action == "shutdown" else ("v0.9.0", "restarted")
                 now = time.time()
                 with lock:
                     online = [k for k, c in clients.items() if now - c["last"] < ONLINE_SECS]
                     macs = online if b.get("all") else [k for k in [clean(b.get("id"), 17).lower()] if k in online]
-                    old = [k for k in macs if "restart" not in clients[k].get("features", [])]
+                    old = [k for k in macs if action not in clients[k].get("features", [])]
                     macs = [k for k in macs if k not in old]
                     names = [clients[k]["hostname"] or k for k in macs]
                 if not macs:
-                    return self.send_json({"error": ("That PC needs Slate v0.9.0 or newer to be restarted from here" if old else
-                                                     "No online PCs to restart" if b.get("all") else "That PC isn't online")}, 400)
-                request_restart(macs, user)
-                audit(user, ip, f"Restarted {len(macs)} PC{'s' if len(macs) != 1 else ''}: {', '.join(names[:10])}"
-                                + (" …" if len(names) > 10 else ""))
-                return self.send_json({"ok": True, "restarting": len(macs), "skipped": len(old)})
+                    return self.send_json({"error": (f"That PC needs Slate {need} or newer to be {verb} from here" if old and not b.get("all") else
+                                                     f"None of the online PCs can be {verb} from here: they need Slate {need} or newer" if old else
+                                                     "No online PCs" if b.get("all") else "That PC isn't online")}, 400)
+                request_restart(macs, user, action)
+                audit(user, ip, f"{'Shut down' if action == 'shutdown' else 'Restarted'} {len(macs)} PC{'s' if len(macs) != 1 else ''}: "
+                                f"{', '.join(names[:10])}" + (" …" if len(names) > 10 else ""))
+                return self.send_json({"ok": True, "restarting": len(macs), "skipped": len(old), "need": need})
             if method == "GET" and path == "/api/messages":
                 now = time.time()
                 with lock:
