@@ -30,8 +30,13 @@ if [ ! -x "$DIST/electron" ]; then
   mkdir -p "$CACHE"
   BASE="https://github.com/electron/electron/releases/download/v$EV"
   echo "Downloading Electron $EV..."
-  wget -q --show-progress -O "$CACHE/$ZIP" "$BASE/$ZIP"
-  wget -q -O "$CACHE/SHASUMS256.txt" "$BASE/SHASUMS256.txt"
+  # Retries: GitHub's download servers fail a request now and then (exit code 4, network failure)
+  GET="wget --tries=5 --waitretry=10 --retry-connrefused --retry-on-http-error=429,500,502,503,504 --timeout=60"
+  $GET -q --show-progress -O "$CACHE/$ZIP" "$BASE/$ZIP" ||
+    { echo "Couldn't download Electron $EV ($BASE/$ZIP) after 5 tries"; exit 1; }
+  echo "Downloading Electron's SHA-256 sums..."
+  $GET -q -O "$CACHE/SHASUMS256.txt" "$BASE/SHASUMS256.txt" ||
+    { echo "Couldn't download $BASE/SHASUMS256.txt after 5 tries"; exit 1; }
   ( cd "$CACHE" && grep " \*$ZIP\$" SHASUMS256.txt | sha256sum -c - )
   rm -rf "$DIST"
   mkdir -p "$DIST"
