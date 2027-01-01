@@ -71,7 +71,7 @@ jobs:
           subject-path: dist/*
 
       - name: Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Slate Server ${{ steps.meta.outputs.version }}
           body_path: notes.md

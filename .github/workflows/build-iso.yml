@@ -73,7 +73,7 @@ jobs:
 
       - name: Release (tag)
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             slate-live/slate.iso
@@ -82,7 +82,7 @@ jobs:
 
       - name: Pre-release (monthly)
         if: github.event_name == 'schedule'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.version }}
           target_commitish: ${{ github.sha }}
